@@ -124,3 +124,32 @@ class Recovery(IsolatedAsyncioTestCase):
                 client.stream.stream_file.side_effect = asyncio.CancelledError()
                 await self.sender.run("pod",6,0)
             client.audio.set_volume.assert_awaited_once_with(35)
+
+class HomeStations(IsolatedAsyncioTestCase):
+    async def test_switches_keep_ids_and_route_commands(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            driver = sender.AccessoryDriver(loop=asyncio.get_running_loop(),address="127.0.0.1",persist_file=str(Path(folder)/"test"))
+            accessory = sender.Switch(driver,"BBC Radio")
+            switches = sender.StationSwitches(accessory)
+            primary = accessory.iid_manager.get_iid(switches.services[""].get_characteristic("On"))
+            first = dict(id="one",slot=1,name="Radio One")
+            second = dict(id="custom",slot=2,name="Other station")
+            switches.configure([first,second])
+            driver.add_accessory(accessory=accessory)
+            self.assertTrue(driver.accessories_hash)
+            other = switches.services["custom"].get_characteristic("On")
+            iid = accessory.iid_manager.get_iid(other)
+            with patch("sender.emit") as sent:
+                other.client_update_value(True)
+                sent.assert_called_once_with(command="play",preset="custom")
+                switches.update("custom")
+                self.assertTrue(other.value)
+                self.assertFalse(switches.services["one"].get_characteristic("On").value)
+                switches.update(None)
+                self.assertFalse(other.value)
+            switches.configure([second])
+            switches.configure([second,first])
+            self.assertEqual(accessory.iid_manager.get_iid(other),iid)
+            self.assertEqual(accessory.iid_manager.get_iid(switches.services[""].get_characteristic("On")),primary)

@@ -176,7 +176,7 @@ class Sender:
                 self.volume_set = True
                 emit(token=token,volumeSet=True)
             self.check_deadline()
-            proc = await aio.create_subprocess_exec('/opt/homebrew/bin/ffmpeg','-nostdin','-loglevel','error','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
+            proc = await aio.create_subprocess_exec('/opt/homebrew/bin/ffmpeg','-nostdin','-loglevel','error','-protocol_whitelist','http,https,tcp,tls,crypto,httpproxy','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
             def progress():
                 self.check_deadline()
                 now = time.time()
@@ -200,6 +200,52 @@ class Sender:
                     pass
                 await proc.communicate()
 
+class StationSwitches:
+    """Preserve the original switch and allocate permanent IDs to optional services."""
+    def __init__(self, accessory):
+        self.accessory = accessory
+        self.services = {}
+        self.active = None
+        original = accessory.add_preload_service("Switch")
+        original.is_primary_service = True
+        self.bind("", original)
+
+    def bind(self, key, service):
+        self.services[key] = service
+        def changed(value):
+            events.info("Home %s switch %s", "station" if key else "default", "on" if value else "off")
+            emit(command="play" if value else "stop",preset=key)
+        service.get_characteristic("On").setter_callback = changed
+
+    def configure(self, choices):
+        wanted = {item["id"] for item in choices}
+        manager = self.accessory.iid_manager
+        changed = False
+        for key in list(self.services):
+            if key and key not in wanted:
+                service = self.services.pop(key)
+                self.accessory.services.remove(service)
+                for obj in [service, *service.characteristics]:
+                    manager.remove_obj(obj)
+                changed = True
+        for item in choices:
+            key = item["id"]
+            if key in self.services:
+                continue
+            # Reserve ten IIDs per slot, never reuse a slot for a different station.
+            manager.counter = 100 + 10 * item["slot"]
+            service = self.accessory.add_preload_service("Switch",chars=["Name"],unique_id=key)
+            service.display_name = item["name"]
+            service.configure_char("Name", value=item["name"])
+            self.bind(key,service)
+            changed = True
+        return changed
+
+    def update(self, active):
+        self.active = active
+        for key,service in self.services.items():
+            service.get_characteristic("On").set_value(active == key)
+
 async def main():
     os.umask(0o077)
     folder = pathlib.Path.home()/'Library/Application Support/Radio4'
@@ -212,14 +258,14 @@ async def main():
     loop = aio.get_running_loop()
     driver = AccessoryDriver(loop=loop, port=51848, persist_file=str(folder/'pairing'))
     switch = Switch(driver,'BBC Radio')
-    on = switch.add_preload_service('Switch').get_characteristic('On')
-    def home_command(value):
-        events.info("Home switch %s", "on" if value else "off")
-        emit(command='play' if value else 'stop')
-    on.setter_callback = home_command
-    driver.add_accessory(accessory=switch)
+    controls = StationSwitches(switch)
     reader = aio.StreamReader()
     await loop.connect_read_pipe(lambda:aio.StreamReaderProtocol(reader),sys.stdin)
+    first = await reader.readline()
+    if not first:
+        return
+    controls.configure(json.loads(first)["switches"])
+    driver.add_accessory(accessory=switch)
     stations = {s["id"]:s for s in json.loads(pathlib.Path(__file__).with_name("stations.json").read_text())}
     sender = Sender(loop,stations["bbc_radio_fourfm"]["url"])
     sender.storage = FileStorage(str(folder/'airplay.json'),loop)
@@ -232,7 +278,7 @@ async def main():
             await scan()
             if key not in sender.devices:
                 raise RuntimeError("Speaker unavailable")
-            handler = await pyatv.pair(sender.devices[key],Protocol.RAOP,loop,storage=sender.storage,name="International BBC Radio HomePod Player")
+            handler = await pyatv.pair(sender.devices[key],Protocol.RAOP,loop,storage=sender.storage,name="BBC Radio HomePod Player")
             await aio.wait_for(handler.begin(),15)
             emit(pinRequested=key)
             pin = await aio.wait_for(pin_queue.get(),90)
@@ -271,6 +317,12 @@ async def main():
         monitor = None
     while line := await reader.readline():
         msg = json.loads(line)
+        if "switches" in msg and controls.configure(msg["switches"]):
+            if driver.state.set_accessories_hash(driver.accessories_hash):
+                driver.persist()
+                if monitor:
+                    driver.update_advertisement()
+            events.info("Home station count %d",len(msg["switches"]))
         if 'pair' in msg:
             if pairing_task and not pairing_task.done():
                 pairing_task.cancel()
@@ -280,7 +332,7 @@ async def main():
         if 'pin' in msg:
             pin_queue.put_nowait(msg['pin'])
         if 'on' in msg:
-            on.set_value(msg['on'])
+            controls.update(msg.get('active','') if msg['on'] else None)
             events.info('switch state %s', 'on' if msg['on'] else 'off')
         if 'scan' in msg and scan_task.done():
             scan_task = aio.create_task(scan())
@@ -290,7 +342,17 @@ async def main():
                 await aio.gather(task,return_exceptions=True)
             task = None
             if msg['speaker']:
-                station = stations[msg["station"]]
+                station = stations.get(msg["station"])
+                if station is None or station["url"] != msg["url"]:
+                    from urllib.parse import urlsplit
+                    try:
+                        url = urlsplit(msg["url"])
+                        if url.scheme not in ("https","http") or not url.hostname or url.username or url.password:
+                            raise ValueError()
+                    except (KeyError,ValueError):
+                        emit(token=msg["token"],receiverStop=True)
+                        continue
+                    station = {"url":msg["url"],"name":msg["title"]}
                 sender.url, sender.title = station["url"], station["name"]
                 events.info("station %s",sender.title)
                 task = aio.create_task(sender.run(msg['speaker'],msg['token'],msg['volume'],msg['deadline']))

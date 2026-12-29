@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-name="International BBC Radio HomePod Player.app"
+name="BBC Radio HomePod Player.app"
 support="$HOME/Library/Application Support/Radio4"
 for cmd in uv swiftc codesign; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }

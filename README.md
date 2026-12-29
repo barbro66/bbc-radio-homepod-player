@@ -1,6 +1,6 @@
-# International BBC Radio HomePod Player
+# BBC Radio HomePod Player
 
-A macOS player for 20 BBC international radio streams. Choose a station and an AirPlay speaker, then use the **BBC Radio** switch in Apple Home to start and stop playback. The Mac runs the stream, so the iPhone used for setup can be switched off afterwards.
+A macOS player for listeners outside the UK. After [BBC Sounds closed internationally](https://help.bbc.com/hc/en-us/articles/42652680528659-Update-on-access-to-BBC-Sounds-outside-the-UK), the BBC continued to provide live streams for international listeners. This app connects 20 of those streams to Apple Home. Choose a station and an AirPlay speaker, then use the **BBC Radio** switch in Apple Home to start and stop playback. The Mac runs the stream, so the iPhone used for setup can be switched off afterwards.
 
 This is an independent project. It is unaffiliated with the BBC and Apple. No broadcast audio is included.
 
@@ -11,7 +11,7 @@ The player uses Swift, AppKit, AVKit, a Python 3.13 helper and FFmpeg. The insta
 ```sh
 brew install uv ffmpeg
 sh install.sh
-open "$HOME/Applications/International BBC Radio HomePod Player.app"
+open "$HOME/Applications/BBC Radio HomePod Player.app"
 ```
 
 The installer builds and signs the app locally, installs the pinned Python dependencies in a private environment under Application Support and copies the app into your user Applications folder. It does not install a system service. Quit the player before reinstalling. The app depends on its local runtime and FFmpeg, so copying the app alone to another Mac is insufficient.
@@ -19,12 +19,18 @@ The installer builds and signs the app locally, installs the pinned Python depen
 ## First launch
 
 1. Allow local network access if macOS asks. The app starts stopped on BBC Radio 4 at 35% with **Mac / manual AirPlay** selected. Press **Play** to listen locally.
-2. For automatic playback, select a HomePod in **AirPlay speaker**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
+2. For automatic playback, select a HomePod in **Speaker for the Apple Home switch**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
 3. On an iPhone, open Home, tap **+**, choose **Add Accessory** and scan the QR code in the Mac app. The software accessory is uncertified. Keep its QR code private.
 4. Say “Siri, turn on BBC Radio” or “Siri, turn off BBC Radio”. You can also add the switch to a scene or a time-based Home automation.
 5. Enable **Open at login** if desired. Closing the window keeps the app running. Quitting disconnects the switch.
 
-The station and speaker are saved. Changing stations during playback retunes immediately. Every automation uses the current selection. Existing installations may retain the original name **Radio Four** in Home. Rename that accessory in Home if necessary to keep its automations.
+The default station and speaker are saved. The **BBC Radio** switch and its automations use the default. Changing the default while playing retunes immediately.
+
+## Advanced Options
+
+- Tick any combination of stations to expose them as additional switches in Apple Home. They may appear grouped under the BBC Radio accessory. Turning on a station switch retunes the same speaker without changing the default station. Only one stream plays at a time.
+- Click **Add stream URL** to save a unique name and a direct public HTTP or HTTPS audio URL. Use HTTPS when possible. A station webpage is not a stream. Custom URLs are stored in local preferences, so avoid credentials and private tokens. Tick the new station to include it in Home.
+- Click **Update BBC URLs** to check [the bpsib GitHub gist](https://gist.github.com/bpsib/67089b959e4fa898af69fea59ad74bc3). The app checks matching international 96 kbps HLS entries on the BBC distribution host, uses HTTPS and validates changed playlists before offering an update. UK-only, unmatched and custom stations stay unchanged.
 
 ## Playback and limitations
 
@@ -45,7 +51,7 @@ uv venv --python 3.13
 uv pip install -r requirements.txt
 .venv/bin/python -m unittest -v
 sh build.sh
-"./International BBC Radio HomePod Player.app/Contents/MacOS/Radio4" --test-expiry
+"./BBC Radio HomePod Player.app/Contents/MacOS/Radio4" --test-expiry
 ```
 
 The development build points to the local virtual environment. Use the installer for everyday use. The helper adapts internal pyatv 0.18.0 interfaces for live PCM and AirPlay events. Keep the pyatv and srptools pins together when testing updates.

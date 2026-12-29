@@ -211,7 +211,7 @@ async def main():
     events.info("helper started")
     loop = aio.get_running_loop()
     driver = AccessoryDriver(loop=loop, port=51848, persist_file=str(folder/'pairing'))
-    switch = Switch(driver,'Radio Four')
+    switch = Switch(driver,'BBC Radio')
     on = switch.add_preload_service('Switch').get_characteristic('On')
     def home_command(value):
         events.info("Home switch %s", "on" if value else "off")
@@ -232,7 +232,7 @@ async def main():
             await scan()
             if key not in sender.devices:
                 raise RuntimeError("Speaker unavailable")
-            handler = await pyatv.pair(sender.devices[key],Protocol.RAOP,loop,storage=sender.storage,name="Radio 4")
+            handler = await pyatv.pair(sender.devices[key],Protocol.RAOP,loop,storage=sender.storage,name="International BBC Radio HomePod Player")
             await aio.wait_for(handler.begin(),15)
             emit(pinRequested=key)
             pin = await aio.wait_for(pin_queue.get(),90)
@@ -259,7 +259,7 @@ async def main():
                 buf = io.BytesIO()
                 if not last:
                     qrcode.make(switch.xhm_uri()).save(buf,format='PNG')
-                emit(home='Paired with Apple Home' if last else 'Add Accessory in Apple Home',qr=base64.b64encode(buf.getvalue()).decode())
+                emit(home='Paired with Apple Home' if last else 'Add the BBC Radio switch to Apple Home',qr=base64.b64encode(buf.getvalue()).decode())
             await aio.sleep(1)
     task = None
     scan_task = aio.create_task(scan())

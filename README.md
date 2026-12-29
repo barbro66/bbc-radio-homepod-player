@@ -1,0 +1,53 @@
+# International BBC Radio HomePod Player
+
+A macOS player for 20 BBC international radio streams. Choose a station and an AirPlay speaker, then use the **BBC Radio** switch in Apple Home to start and stop playback. The Mac runs the stream, so the iPhone used for setup can be switched off afterwards.
+
+This is an independent project. It is unaffiliated with the BBC and Apple. No broadcast audio is included.
+
+## Install on an Apple silicon Mac
+
+The player uses Swift, AppKit, AVKit, a Python 3.13 helper and FFmpeg. The installer expects Homebrew under `/opt/homebrew`. Install the Xcode Command Line Tools and [Homebrew](https://brew.sh/) first. From the project folder run
+
+```sh
+brew install uv ffmpeg
+sh install.sh
+open "$HOME/Applications/International BBC Radio HomePod Player.app"
+```
+
+The installer builds and signs the app locally, installs the pinned Python dependencies in a private environment under Application Support and copies the app into your user Applications folder. It does not install a system service. Quit the player before reinstalling. The app depends on its local runtime and FFmpeg, so copying the app alone to another Mac is insufficient.
+
+## First launch
+
+1. Allow local network access if macOS asks. The app starts stopped on BBC Radio 4 at 35% with **Mac / manual AirPlay** selected. Press **Play** to listen locally.
+2. For automatic playback, select a HomePod in **AirPlay speaker**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
+3. On an iPhone, open Home, tap **+**, choose **Add Accessory** and scan the QR code in the Mac app. The software accessory is uncertified. Keep its QR code private.
+4. Say “Siri, turn on BBC Radio” or “Siri, turn off BBC Radio”. You can also add the switch to a scene or a time-based Home automation.
+5. Enable **Open at login** if desired. Closing the window keeps the app running. Quitting disconnects the switch.
+
+The station and speaker are saved. Changing stations during playback retunes immediately. Every automation uses the current selection. Existing installations may retain the original name **Radio Four** in Home. Rename that accessory in Home if necessary to keep its automations.
+
+## Playback and limitations
+
+- The Mac must be awake, logged in, running the app and on the same local network as the speaker. Test scheduled playback before relying on it. There is no backup alarm.
+- The start volume applies once per playback request. A failed connection triggers a fresh scan. The app stops retrying after 15 minutes without audio and turns the switch off.
+- On a tested HomePod mini, “Siri, stop” sent a pause event. Pause ends the live stream. Other receivers may behave differently. A plain disconnection can trigger a retry even when another person takes over playback.
+- **Pair** is for receivers that display an AirPlay PIN. On a screenless HomePod, check speaker access in Apple Home. If a Homeview displays no PIN, try **Mac / manual AirPlay** and the AirPlay icon instead. Automatic Homeview playback is unverified.
+- Programme rights, regional restrictions and stream changes can affect availability. The [station list](stations.json) uses public international playlists. The [community stream directory](https://gist.github.com/bpsib/67089b959e4fa898af69fea59ad74bc3) is a useful reference for updates.
+
+## Privacy and troubleshooting
+
+HomeKit pairing identity, optional AirPlay credentials, a rotating diagnostic log and the Python runtime live under `~/Library/Application Support/Radio4`. Keep that folder private. Pairing files are local and unencrypted. Do not upload them, the setup QR code or raw logs. The helper advertises a HomeKit switch on the local network using TCP port 51848 and Bonjour.
+
+## Development
+
+```sh
+uv venv --python 3.13
+uv pip install -r requirements.txt
+.venv/bin/python -m unittest -v
+sh build.sh
+"./International BBC Radio HomePod Player.app/Contents/MacOS/Radio4" --test-expiry
+```
+
+The development build points to the local virtual environment. Use the installer for everyday use. The helper adapts internal pyatv 0.18.0 interfaces for live PCM and AirPlay events. Keep the pyatv and srptools pins together when testing updates.
+
+`check.py` checks Radio 4 decoding without playing it. `check_speaker.py "Speaker name"` sends five seconds of silence to a receiver and can interrupt existing playback. Neither test establishes that a listener heard a broadcast.

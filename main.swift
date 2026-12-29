@@ -2,6 +2,7 @@ import Cocoa
 import AVKit
 import ServiceManagement
 
+let appName = "International BBC Radio HomePod Player"
 struct Station: Decodable {
     let id: String
     let name: String
@@ -19,6 +20,7 @@ class Radio: NSObject, NSApplicationDelegate {
     let hint = NSTextField(wrappingLabelWithString:"")
     let home = NSTextField(labelWithString:"Starting HomeKit…")
     let qr = NSImageView()
+    let setup = NSTextField(wrappingLabelWithString:"")
     var helper = Process()
     var input = Pipe(), output = Pipe()
     var buffer = Data()
@@ -42,15 +44,15 @@ class Radio: NSObject, NSApplicationDelegate {
     var started: Date?
     let test = CommandLine.arguments.contains("--test")
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.title = "BBC Radio"
+        window.title = appName
         window.isReleasedWhenClosed = false
         window.center()
         let menu = NSMenu()
         let sub = NSMenu()
-        menu.addItem(withTitle:"Radio 4",action:nil,keyEquivalent:"").submenu = sub
-        sub.addItem(withTitle:"Hide Radio 4",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        menu.addItem(withTitle:appName,action:nil,keyEquivalent:"").submenu = sub
+        sub.addItem(withTitle:"Hide " + appName,action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         sub.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
-        sub.addItem(withTitle:"Quit Radio 4",action:#selector(close),keyEquivalent:"q").target = self
+        sub.addItem(withTitle:"Quit " + appName,action:#selector(close),keyEquivalent:"q").target = self
         NSApp.mainMenu = menu
         player.allowsExternalPlayback = true
         func place(_ v:NSView,_ x:Int,_ y:Int,_ w:Int,_ h:Int) {
@@ -67,7 +69,7 @@ class Radio: NSObject, NSApplicationDelegate {
         stationMenu.font = .systemFont(ofSize:17,weight:.semibold)
         stationMenu.target = self
         stationMenu.action = #selector(selectStation)
-        stationMenu.toolTip = "The Radio Four switch and alarms play this station"
+        stationMenu.toolTip = "The BBC Radio switch and alarms play this station"
         place(stationMenu,14,143,315,38)
         state.textColor = .secondaryLabelColor
         state.lineBreakMode = .byTruncatingTail
@@ -109,11 +111,15 @@ class Radio: NSObject, NSApplicationDelegate {
         home.alignment = .center
         place(home,0,-42,344,23)
         qr.imageScaling = .scaleProportionallyUpOrDown
-        place(qr,92,-202,160,160)
+        place(qr,100,-184,144,144)
+        setup.font = .systemFont(ofSize:12)
+        setup.alignment = .center
+        setup.textColor = .secondaryLabelColor
+        place(setup,14,-213,316,30)
         let login = NSButton(checkboxWithTitle:"Open at login",target:self,action:#selector(loginChanged(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         place(login,19,-248,150,28)
-        place(NSButton(title:"Quit Radio 4",target:self,action:#selector(close)),200,-250,130,32)
+        place(NSButton(title:"Quit",target:self,action:#selector(close)),200,-250,130,32)
         if !test {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps:true)
@@ -149,11 +155,11 @@ class Radio: NSObject, NSApplicationDelegate {
     }
     func updateHint() {
         if key.isEmpty {
-            hint.stringValue = "For Homeview, click the AirPlay icon beside Stop, choose Barry Homeview, then press Play."
+            hint.stringValue = "Press Play to listen on this Mac. For automatic playback with Apple Home, choose your HomePod from the speaker list above."
         } else if speaker.title.localizedCaseInsensitiveContains("Homeview") {
             hint.stringValue = "Choose Mac / manual AirPlay above. Then use the AirPlay icon beside Stop to select Homeview."
         } else {
-            hint.stringValue = "When you turn on the Radio Four switch in Apple Home, the selected station plays on \(speaker.title)."
+            hint.stringValue = "When you turn on the BBC Radio switch in Apple Home, the selected station plays on \(speaker.title)."
         }
     }
     func populate(_ devices:[String:String]) {
@@ -205,6 +211,7 @@ class Radio: NSObject, NSApplicationDelegate {
         guard !quitting else { return }
         home.stringValue = "Restarting HomeKit…"
         qr.image = nil
+        setup.stringValue = ""
         if remote {
             progress = nil
             failure = "Reconnecting speaker…"
@@ -269,6 +276,8 @@ class Radio: NSObject, NSApplicationDelegate {
             if let d = m["devices"] as? [String:String] { populate(d) }
             if let h = m["home"] as? String {
                 home.stringValue = h
+                setup.stringValue = (m["qr"] as? String ?? "").isEmpty ? "" :
+                    "On your iPhone, open Home, tap +, then Add Accessory and scan this code."
                 qr.image = Data(base64Encoded:m["qr"] as? String ?? "").flatMap { NSImage(data:$0) }
             }
             if let command = m["command"] as? String {

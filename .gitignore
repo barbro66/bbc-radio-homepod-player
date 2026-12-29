@@ -2,3 +2,10 @@
 .venv/
 __pycache__/
 Radio 4.app/
+International BBC Radio HomePod Player.app/
+.DS_Store
+*.log
+*.app/
+airplay.json
+pairing
+submission/

@@ -4,18 +4,28 @@ import ServiceManagement
 
 let stream = URL(string: "https://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d96000.norewind.m3u8")!
 class Radio: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:465),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:505),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
     let speaker = NSPopUpButton()
     let home = NSTextField(labelWithString:"Starting HomeKit…")
     let qr = NSImageView()
-    let helper = Process()
-    let input = Pipe(), output = Pipe()
+    var helper = Process()
+    var input = Pipe(), output = Pipe()
     var buffer = Data()
+    let level = NSSlider(value:35,minValue:1,maxValue:100,target:nil,action:nil)
+    let levelText = NSTextField(labelWithString:"")
+    let backup = NSSound(named:"Glass")
+    var lastChime = Date.distantPast
+    var lost: Date?
+    var progress: Date?
+    var waiting = false
+    var homeRequest = false
+    var quitting = false
+    var route = AVRoutePickerView()
     var remote = false
     var token = 0
     var failure: String?
     var key: String { UserDefaults.standard.string(forKey:"speaker") ?? "" }
-    let player = AVPlayer()
+    var player = AVPlayer()
     let state = NSTextField(labelWithString: "Stopped")
     let play = NSButton(title:"Play",target:nil,action:nil)
     let stop = NSButton(title:"Stop",target:nil,action:nil)
@@ -34,7 +44,7 @@ class Radio: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = menu
         player.allowsExternalPlayback = true
         func place(_ v:NSView,_ x:Int,_ y:Int,_ w:Int,_ h:Int) {
-            v.frame = NSRect(x:x+23,y:y+270,width:w,height:h)
+            v.frame = NSRect(x:x+23,y:y+270+(y >= 0 ? 40 : 0),width:w,height:h)
             window.contentView!.addSubview(v)
         }
         let title = NSTextField(labelWithString:"BBC Radio 4")
@@ -42,7 +52,7 @@ class Radio: NSObject, NSApplicationDelegate {
         place(title,20,145,220,30)
         state.textColor = .secondaryLabelColor
         state.lineBreakMode = .byTruncatingTail
-        place(state,21,121,260,20)
+        place(state,21,121,310,20)
         play.target = self
         play.action = #selector(start)
         play.bezelColor = .systemBlue
@@ -50,18 +60,27 @@ class Radio: NSObject, NSApplicationDelegate {
         stop.action = #selector(end)
         place(play,14,76,136,36)
         place(stop,150,76,136,36)
-        let route = AVRoutePickerView()
+
         route.player = player
         route.toolTip = "Choose a HomePod or other AirPlay speaker"
         place(route,274,76,38,36)
         speaker.target = self
         speaker.action = #selector(selectSpeaker)
         populate([:])
-        place(speaker,15,34,242,32)
+        place(speaker,15,34,184,32)
+        place(NSButton(title:"Pair",target:self,action:#selector(pairSpeaker)),196,34,64,32)
         place(NSButton(title:"Scan",target:self,action:#selector(scan)),257,34,72,32)
         let hint = NSTextField(labelWithString:"Choose a speaker above for hands-free playback.")
         hint.font = .systemFont(ofSize:12)
         place(hint,21,9,325,21)
+        level.doubleValue = UserDefaults.standard.object(forKey:"level") as? Double ?? 35
+        level.target = self
+        level.action = #selector(volumeChanged)
+        level.toolTip = "Volume for the next stream and Mac backup chime"
+        level.isContinuous = true
+        volumeChanged()
+        place(levelText,21,-1,155,26)
+        place(level,177,-1,142,26)
         let line = NSBox()
         line.boxType = .separator
         place(line,20,-7,304,2)
@@ -113,8 +132,55 @@ class Radio: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(speaker.title,forKey:"label")
         if resume { start() }
     }
+    @objc func pairSpeaker() {
+        guard !key.isEmpty else { failure = "Choose a speaker first"; return }
+        end()
+        failure = "Requesting AirPlay code…"
+        send(["pair":key])
+    }
+    func enterPin(_ id:String) {
+        guard id == key else { send(["pin":""]); return }
+        let alert = NSAlert()
+        alert.messageText = "Pair with " + speaker.title
+        alert.informativeText = "Enter the AirPlay code shown on the receiver."
+        let field = NSSecureTextField(frame:NSRect(x:0,y:0,width:220,height:25))
+        alert.accessoryView = field
+        alert.addButton(withTitle:"Pair")
+        alert.addButton(withTitle:"Cancel")
+        alert.window.initialFirstResponder = field
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+        send(["pin":confirmed ? field.stringValue : ""])
+    }
     @objc func scan() { send(["scan":true]) }
+    @objc func volumeChanged() {
+        levelText.stringValue = "Start volume  \(level.integerValue)%"
+        if !test { UserDefaults.standard.set(level.doubleValue,forKey:"level") }
+    }
+    func restartHelper() {
+        guard !quitting else { return }
+        home.stringValue = "Restarting HomeKit…"
+        qr.image = nil
+        if remote {
+            progress = nil
+            lost = lost ?? Date()
+            failure = "Reconnecting speaker…"
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+3) {
+            if !self.quitting && !self.helper.isRunning { self.launchHelper() }
+        }
+    }
+    func connectSpeaker() {
+        token += 1
+        progress = nil
+        send(["speaker":key,"token":token,"volume":level.integerValue,"on":true])
+    }
     func launchHelper() {
+        output.fileHandleForReading.readabilityHandler = nil
+        helper = Process()
+        input = Pipe()
+        output = Pipe()
+        buffer.removeAll()
+        let current = helper
         let root = Bundle.main.resourceURL!
         do {
             let runtime = try String(contentsOf:root.appendingPathComponent("runtime"),encoding:.utf8)
@@ -125,15 +191,15 @@ class Radio: NSObject, NSApplicationDelegate {
             output.fileHandleForReading.readabilityHandler = { handle in
                 let data = handle.availableData
                 if data.isEmpty { handle.readabilityHandler = nil; return }
-                DispatchQueue.main.async { self.receive(data) }
+                DispatchQueue.main.async { if self.helper === current { self.receive(data) } }
             }
-            helper.terminationHandler = { _ in DispatchQueue.main.async {
-                self.home.stringValue = "HomeKit stopped. Reopen Radio 4."
-                self.qr.image = nil
-                if self.remote { self.end() }
+            helper.terminationHandler = { process in DispatchQueue.main.async {
+                if self.helper === process { self.restartHelper() }
             }}
             try helper.run()
-        } catch { home.stringValue = error.localizedDescription }
+            if remote { connectSpeaker() }
+            else if started != nil { send(["on":true]) }
+        } catch { restartHelper() }
     }
     func send(_ message:[String:Any]) {
         guard helper.isRunning, var data = try? JSONSerialization.data(withJSONObject:message) else { return }
@@ -152,16 +218,30 @@ class Radio: NSObject, NSApplicationDelegate {
                 qr.image = Data(base64Encoded:m["qr"] as? String ?? "").flatMap { NSImage(data:$0) }
             }
             if let command = m["command"] as? String {
-                if command == "stop" { end() } else if started == nil { start() }
+                if command == "stop" { end() } else if started == nil { homeRequest = true; start() }
             }
-            if let reason = m["failed"] as? String, m["token"] as? Int == token {
-                end()
-                failure = reason
+            if let id = m["pinRequested"] as? String { enterPin(id) }
+            if let status = m["pairStatus"] as? String { failure = status }
+            if remote && m["token"] as? Int == token {
+                if m["needsPair"] as? Bool == true {
+                    if !homeRequest { end() }
+                    failure = "AirPlay authorization needed. Click Pair."
+                } else if let reason = m["retrying"] as? String {
+                    progress = nil
+                    lost = lost ?? Date()
+                    failure = "Retrying · " + reason
+                } else if m["flowing"] as? Bool == true {
+                    progress = Date()
+                    lost = nil
+                    failure = nil
+                    backup?.stop()
+                }
             }
-            if let issue = m["problem"] as? String { failure = issue }
+            if let issue = m["problem"] as? String { speaker.toolTip = issue }
         }
     }
     func applicationWillTerminate(_ notification:Notification) {
+        quitting = true
         end()
         try? input.fileHandleForWriting.close()
     }
@@ -169,19 +249,31 @@ class Radio: NSObject, NSApplicationDelegate {
         failure = nil
         token += 1
         remote = !test && !key.isEmpty
-        if remote && !helper.isRunning { remote = false; failure = "Speaker helper unavailable"; return }
+        waiting = false
+        lost = lost ?? Date()
+        progress = nil
         started = Date()
         send(["on":true])
         if remote {
-            send(["speaker":key,"token":token])
+            connectSpeaker()
             refresh()
             return
         }
+        if player.status == .failed {
+            player = AVPlayer()
+            route.player = player
+        }
+        player.volume = level.floatValue / 100
         player.replaceCurrentItem(with:AVPlayerItem(url:stream))
         player.play()
         refresh()
     }
     @objc func end() {
+        homeRequest = false
+        lost = nil
+        progress = nil
+        waiting = false
+        backup?.stop()
         token += 1
         failure = nil
         remote = false
@@ -196,15 +288,46 @@ class Radio: NSObject, NSApplicationDelegate {
         let live = player.timeControlStatus == .playing
         let error = player.currentItem?.error ?? player.error
         let elapsed = -(started?.timeIntervalSinceNow ?? 0)
-        let retry = !remote && (error != nil || (!live && elapsed > 15))
-        state.stringValue = started == nil ? "Stopped" : live ? (player.isExternalPlaybackActive ? "Live via AirPlay" : "Live") : error?.localizedDescription ?? (retry ? "Connection delayed" : "Connecting…")
-        if remote { state.stringValue = "Sending to " + speaker.title }
-        if let failure { state.stringValue = failure }
-        if !remote && started != nil && error != nil { send(["on":false]) }
-        state.toolTip = state.stringValue
-        play.title = retry ? "Retry" : "Play"
-        play.isEnabled = started == nil || retry
-        stop.isEnabled = started != nil
+        if started != nil && !remote && !test {
+            if live && error == nil {
+                lost = nil
+                backup?.stop()
+            } else {
+                lost = lost ?? Date()
+                if error != nil || elapsed > 25 {
+                    let since = lost
+                    end()
+                    lost = since
+                    failure = error?.localizedDescription ?? "Stream stalled"
+                    waiting = true
+                    let generation = token
+                    DispatchQueue.main.asyncAfter(deadline:.now()+5) {
+                        if self.waiting && self.token == generation { self.start() }
+                    }
+                }
+            }
+        }
+        if remote, let last = progress, -last.timeIntervalSinceNow > 12 {
+            lost = last
+            failure = "Stream stalled · reconnecting"
+            connectSpeaker()
+        }
+        var text = started == nil ? "Stopped" : live ? (player.isExternalPlaybackActive ? "Live via AirPlay" : "Live") : "Connecting…"
+        if remote { text = (progress == nil ? "Connecting to " : "Sending to ") + speaker.title }
+        if let failure { text = failure }
+        if !test, let since = lost, -since.timeIntervalSinceNow >= 30 {
+            text = "Mac chime · " + text
+            if -lastChime.timeIntervalSinceNow >= 5 {
+                lastChime = Date()
+                backup?.volume = level.floatValue / 100
+                backup?.play()
+            }
+        }
+        state.stringValue = text
+        state.toolTip = text
+        play.title = waiting ? "Retry" : "Play"
+        play.isEnabled = started == nil
+        stop.isEnabled = started != nil || waiting
         if test {
             if live && player.currentTime().seconds > 0.5 {
                 end()

@@ -8,9 +8,9 @@ This is an independent, unofficial project. I am not affiliated with, endorsed b
 
 ## Install on an Apple silicon Mac
 
-Download `BBC.Radio.HomePod.Player.dmg` from the [latest release](https://github.com/barbro66/bbc-radio-homepod-player/releases/latest), open it and drag the app to Applications. The app carries its own helper and FFmpeg, so Homebrew, Python and Terminal are not needed. The app is unsigned: the first time, open it with a right-click and **Open**, or allow it under System Settings, Privacy & Security.
+[Download BBC.Radio.HomePod.Player.dmg](https://github.com/barbro66/bbc-radio-homepod-player/raw/downloads/BBC.Radio.HomePod.Player.dmg) (version 1.0, 57 MB), open it and drag the app to Applications. It needs an Apple silicon Mac with macOS 27 or later. The app carries its own helper and FFmpeg, so Homebrew, Python and Terminal are not needed. The app is unsigned: the first time, open it with a right-click and **Open**, or allow it under System Settings, Privacy & Security.
 
-Quit the player before you replace it. The disk image built here needs the macOS version of the Mac that built it, or newer (see Development).
+Quit the player before you replace it.
 
 ## First launch
 

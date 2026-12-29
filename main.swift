@@ -13,12 +13,8 @@ class Radio: NSObject, NSApplicationDelegate {
     var buffer = Data()
     let level = NSSlider(value:35,minValue:1,maxValue:100,target:nil,action:nil)
     let levelText = NSTextField(labelWithString:"")
-    let backup = NSSound(named:"Glass")
-    var lastChime = Date.distantPast
-    var lost: Date?
     var progress: Date?
     var waiting = false
-    var homeRequest = false
     var quitting = false
     var route = AVRoutePickerView()
     var remote = false
@@ -76,7 +72,7 @@ class Radio: NSObject, NSApplicationDelegate {
         level.doubleValue = UserDefaults.standard.object(forKey:"level") as? Double ?? 35
         level.target = self
         level.action = #selector(volumeChanged)
-        level.toolTip = "Volume for the next stream and Mac backup chime"
+        level.toolTip = "Volume for the next stream"
         level.isContinuous = true
         volumeChanged()
         place(levelText,21,-1,155,26)
@@ -162,7 +158,6 @@ class Radio: NSObject, NSApplicationDelegate {
         qr.image = nil
         if remote {
             progress = nil
-            lost = lost ?? Date()
             failure = "Reconnecting speaker…"
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+3) {
@@ -218,23 +213,20 @@ class Radio: NSObject, NSApplicationDelegate {
                 qr.image = Data(base64Encoded:m["qr"] as? String ?? "").flatMap { NSImage(data:$0) }
             }
             if let command = m["command"] as? String {
-                if command == "stop" { end() } else if started == nil { homeRequest = true; start() }
+                if command == "stop" { end() } else if started == nil { start() }
             }
             if let id = m["pinRequested"] as? String { enterPin(id) }
             if let status = m["pairStatus"] as? String { failure = status }
             if remote && m["token"] as? Int == token {
                 if m["needsPair"] as? Bool == true {
-                    if !homeRequest { end() }
+                    end()
                     failure = "AirPlay authorization needed. Click Pair."
                 } else if let reason = m["retrying"] as? String {
                     progress = nil
-                    lost = lost ?? Date()
                     failure = "Retrying · " + reason
                 } else if m["flowing"] as? Bool == true {
                     progress = Date()
-                    lost = nil
                     failure = nil
-                    backup?.stop()
                 }
             }
             if let issue = m["problem"] as? String { speaker.toolTip = issue }
@@ -250,7 +242,6 @@ class Radio: NSObject, NSApplicationDelegate {
         token += 1
         remote = !test && !key.isEmpty
         waiting = false
-        lost = lost ?? Date()
         progress = nil
         started = Date()
         send(["on":true])
@@ -269,11 +260,8 @@ class Radio: NSObject, NSApplicationDelegate {
         refresh()
     }
     @objc func end() {
-        homeRequest = false
-        lost = nil
         progress = nil
         waiting = false
-        backup?.stop()
         token += 1
         failure = nil
         remote = false
@@ -289,15 +277,9 @@ class Radio: NSObject, NSApplicationDelegate {
         let error = player.currentItem?.error ?? player.error
         let elapsed = -(started?.timeIntervalSinceNow ?? 0)
         if started != nil && !remote && !test {
-            if live && error == nil {
-                lost = nil
-                backup?.stop()
-            } else {
-                lost = lost ?? Date()
+            if !live || error != nil {
                 if error != nil || elapsed > 25 {
-                    let since = lost
                     end()
-                    lost = since
                     failure = error?.localizedDescription ?? "Stream stalled"
                     waiting = true
                     let generation = token
@@ -308,21 +290,12 @@ class Radio: NSObject, NSApplicationDelegate {
             }
         }
         if remote, let last = progress, -last.timeIntervalSinceNow > 12 {
-            lost = last
             failure = "Stream stalled · reconnecting"
             connectSpeaker()
         }
         var text = started == nil ? "Stopped" : live ? (player.isExternalPlaybackActive ? "Live via AirPlay" : "Live") : "Connecting…"
         if remote { text = (progress == nil ? "Connecting to " : "Sending to ") + speaker.title }
         if let failure { text = failure }
-        if !test, let since = lost, -since.timeIntervalSinceNow >= 30 {
-            text = "Mac chime · " + text
-            if -lastChime.timeIntervalSinceNow >= 5 {
-                lastChime = Date()
-                backup?.volume = level.floatValue / 100
-                backup?.play()
-            }
-        }
         state.stringValue = text
         state.toolTip = text
         play.title = waiting ? "Retry" : "Play"

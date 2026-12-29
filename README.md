@@ -1,6 +1,6 @@
 # BBC Radio HomePod Player
 
-A Mac app that plays BBC radio on a HomePod, for listeners outside the UK. It adds switches to Apple Home, which let you control the radio with Siri and set up HomeKit automations, such as a radio alarm.
+A Mac app that plays BBC radio on a HomePod, for listeners outside the UK. It creates Apple Home switches that give Siri control and allow HomeKit automations, such as a radio alarm.
 
 ## Why it exists
 

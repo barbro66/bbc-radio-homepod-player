@@ -4,9 +4,11 @@ A macOS player for listeners outside the UK. After [BBC Sounds closed internatio
 
 This is an independent, unofficial project. I am not affiliated with, endorsed by or sponsored by the BBC or Apple. BBC is a trademark of the British Broadcasting Corporation, and the name is used here only to say which stations the app plays. No broadcast audio is included.
 
+![The player window, stopped on BBC Radio 4 with the Bedroom HomePod selected](docs/screenshot.png)
+
 ## Install on an Apple silicon Mac
 
-Open `BBC Radio HomePod Player.dmg` and drag the app to Applications. The app carries its own helper and FFmpeg, so Homebrew, Python and Terminal are not needed. The app is unsigned: the first time, open it with a right-click and **Open**, or allow it under System Settings, Privacy & Security.
+Download `BBC.Radio.HomePod.Player.dmg` from the [latest release](https://github.com/barbro66/bbc-radio-homepod-player/releases/latest), open it and drag the app to Applications. The app carries its own helper and FFmpeg, so Homebrew, Python and Terminal are not needed. The app is unsigned: the first time, open it with a right-click and **Open**, or allow it under System Settings, Privacy & Security.
 
 Quit the player before you replace it. The disk image built here needs the macOS version of the Mac that built it, or newer (see Development).
 
@@ -56,3 +58,9 @@ sh build.sh
 The helper adapts internal pyatv 0.18.0 interfaces for live PCM and AirPlay events. Keep the pyatv and srptools pins together when testing updates.
 
 `check.py` checks Radio 4 decoding without playing it. `check_speaker.py "Speaker name"` sends five seconds of silence to a receiver and can interrupt existing playback. Neither test establishes that a listener heard a broadcast.
+
+## Licence
+
+The code is released under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
+
+The disk image also contains software by other people, each under its own licence: an FFmpeg 9.0 build from the [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) package, built with GPL components (source at [ffmpeg.org](https://ffmpeg.org/download.html)), a Python 3.13 runtime, and the Python packages in `requirements.txt`, among them [pyatv](https://github.com/postlund/pyatv) (MIT) and [HAP-python](https://github.com/ikalchev/HAP-python) (Apache 2.0).

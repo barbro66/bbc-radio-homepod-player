@@ -6,6 +6,7 @@ let stream = URL(string: "https://as-hls-ww-live.akamaized.net/pool_55057080/liv
 class Radio: NSObject, NSApplicationDelegate {
     let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:505),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
     let speaker = NSPopUpButton()
+    let hint = NSTextField(wrappingLabelWithString:"")
     let home = NSTextField(labelWithString:"Starting HomeKit…")
     let qr = NSImageView()
     var helper = Process()
@@ -69,9 +70,8 @@ class Radio: NSObject, NSApplicationDelegate {
         place(speaker,15,34,184,32)
         place(NSButton(title:"Pair",target:self,action:#selector(pairSpeaker)),196,34,64,32)
         place(NSButton(title:"Scan",target:self,action:#selector(scan)),257,34,72,32)
-        let hint = NSTextField(labelWithString:"Choose a speaker above for hands-free playback.")
         hint.font = .systemFont(ofSize:12)
-        place(hint,21,9,325,21)
+        place(hint,21,0,316,32)
         level.doubleValue = UserDefaults.standard.object(forKey:"level") as? Double ?? 35
         level.target = self
         level.action = #selector(volumeChanged)
@@ -112,6 +112,15 @@ class Radio: NSObject, NSApplicationDelegate {
         } catch { NSAlert(error:error).runModal() }
         b.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
+    func updateHint() {
+        if key.isEmpty {
+            hint.stringValue = "For Homeview, click the AirPlay icon beside Stop, choose Barry Homeview, then press Play."
+        } else if speaker.title.localizedCaseInsensitiveContains("Homeview") {
+            hint.stringValue = "Choose Mac / manual AirPlay above. Then use the AirPlay icon beside Stop to select Homeview."
+        } else {
+            hint.stringValue = "Play and Apple Home both use the selected speaker. Say “Siri, turn on Radio Four” to start."
+        }
+    }
     func populate(_ devices:[String:String]) {
         speaker.removeAllItems()
         speaker.addItem(withTitle:"Mac / manual AirPlay")
@@ -123,12 +132,14 @@ class Radio: NSObject, NSApplicationDelegate {
             speaker.menu?.addItem(item)
             if id == key { speaker.select(item) }
         }
+        updateHint()
     }
     @objc func selectSpeaker() {
         let resume = started != nil
         end()
         UserDefaults.standard.set(speaker.selectedItem?.representedObject as? String,forKey:"speaker")
         UserDefaults.standard.set(speaker.title,forKey:"label")
+        updateHint()
         if resume { start() }
     }
     @objc func pairSpeaker() {
@@ -241,7 +252,7 @@ class Radio: NSObject, NSApplicationDelegate {
                     end()
                 } else if m["needsPair"] as? Bool == true {
                     end()
-                    failure = "AirPlay authorization needed. Click Pair."
+                    failure = speaker.title.localizedCaseInsensitiveContains("Homeview") ? "Use manual AirPlay for Homeview" : "AirPlay authorization needed. Click Pair."
                 } else if let reason = m["retrying"] as? String {
                     progress = nil
                     failure = "Retrying · " + reason

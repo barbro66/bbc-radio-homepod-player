@@ -78,6 +78,8 @@ class Recovery(IsolatedAsyncioTestCase):
             body = plistlib.dumps(dict(type="sendMediaRemoteCommand",modernMediaRemoteCommand=code),fmt=plistlib.FMT_BINARY)
             request = SimpleNamespace(method="POST",path="/command",body=body)
             self.assertEqual(sender.transport_command(request),expected)
+            request.body = plistlib.dumps(dict(type="sendMediaRemoteCommand",modernMediaRemoteCommand=str(code)),fmt=plistlib.FMT_BINARY)
+            self.assertEqual(sender.transport_command(request),expected)
 
     def test_only_explicit_transport_requests(self):
         for method,path,body,result in [

@@ -37,10 +37,19 @@ def transport_command(request):
     if not isinstance(payload,dict):
         return None
     kind = payload.get("type")
-    # AirPlay 2 MediaRemote commands are integers at the plist root.
+    # HomePod also sends the MediaRemote number as a plist string.
     if kind == "sendMediaRemoteCommand":
         code = payload.get("modernMediaRemoteCommand")
+        if isinstance(code,str):
+            code = code.strip()
+            if code.isdecimal() and len(code) <= 4:
+                code = int(code)
+            elif code.lower() in ("pause","stop","toggle"):
+                return code.lower()
+            else:
+                events.info("unknown MediaRemote code %.48r",code)
         if type(code) is int:
+            events.info("MediaRemote code %d",code)
             return {1:"pause",2:"toggle",3:"stop"}.get(code)
     if kind in ("stop","pause"):
         return kind

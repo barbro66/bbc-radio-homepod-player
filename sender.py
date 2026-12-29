@@ -7,7 +7,7 @@ from pyhap.accessory import Accessory
 from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import CATEGORY_SWITCH
 
-import logging, plistlib
+import logging, plistlib, time
 from logging.handlers import RotatingFileHandler
 from pyatv.protocols.raop.protocols import airplayv2
 
@@ -92,11 +92,16 @@ class Switch(Accessory):
     def setup_message(self):
         pass
 
+class Expired(Exception):
+    pass
+
 class Sender:
     def __init__(self, loop, url):
         self.loop, self.url = loop, url
         self.devices = {}
         self.storage = None
+        self.deadline = float("inf")
+        self.volume_set = False
         self.flowing = False
         self.lock = aio.Lock()
 
@@ -110,13 +115,21 @@ class Sender:
                 self.devices.clear()
                 emit(problem=str(e) or type(e).__name__)
 
-    async def run(self,key,token,volume):
+    def check_deadline(self):
+        if time.time() >= self.deadline:
+            raise Expired()
+
+    async def run(self,key,token,volume,deadline=None):
+        self.deadline = deadline if deadline is not None else time.time()+900
+        self.volume_set = not volume
         delay = 0
         while True:
             self.flowing = False
             try:
+                self.check_deadline()
                 if key not in self.devices:
                     await self.scan()
+                    self.check_deadline()
                 if key not in self.devices:
                     raise RuntimeError("Speaker unavailable")
                 device = self.devices[key]
@@ -125,8 +138,12 @@ class Sender:
                     if not settings.protocols.raop.credentials:
                         emit(token=token,needsPair=True)
                         return
-                await self.play(device,token,volume)
+                await self.play(device,token,0 if self.volume_set else volume)
                 raise RuntimeError("Stream ended")
+            except Expired:
+                events.info("retry deadline reached")
+                emit(token=token,expired=True)
+                return
             except Exception as e:
                 # A DHCP lease can change while streaming or between alarms.
                 self.devices.pop(key,None)
@@ -135,8 +152,9 @@ class Sender:
                     return
                 if self.flowing:
                     delay = 0
+                events.info("retry after %s, %.0fs remaining",type(e).__name__,max(0,self.deadline-time.time()))
                 emit(token=token,retrying=str(e) or type(e).__name__)
-                await aio.sleep(delay)
+                await aio.sleep(min(delay,max(0,self.deadline-time.time())))
                 delay = min(30,max(2,delay*2))
 
     async def play(self,device,token,volume):
@@ -151,13 +169,21 @@ class Sender:
         events.info("starting stream")
         try:
             client = await aio.wait_for(pyatv.connect(device,self.loop,protocol=Protocol.RAOP,storage=self.storage),12)
-            await aio.wait_for(client.audio.set_volume(float(max(1,min(100,volume)))),5)
+            self.check_deadline()
+            if volume:
+                await aio.wait_for(client.audio.set_volume(float(max(1,min(100,volume)))),5)
+                self.volume_set = True
+                emit(token=token,volumeSet=True)
+            self.check_deadline()
             proc = await aio.create_subprocess_exec('/opt/homebrew/bin/ffmpeg','-nostdin','-loglevel','error','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
             def progress():
+                self.check_deadline()
+                now = time.time()
+                self.deadline = now+900
                 if not self.flowing:
                     events.info("audio flowing")
                 self.flowing = True
-                emit(token=token,flowing=True)
+                emit(token=token,flowing=True,at=now)
             proc.stdout.radio_progress = progress
             await client.stream.stream_file(proc.stdout,metadata=MediaMetadata(title='BBC Radio 4'))
         finally:
@@ -252,6 +278,7 @@ async def main():
             pin_queue.put_nowait(msg['pin'])
         if 'on' in msg:
             on.set_value(msg['on'])
+            events.info('switch state %s', 'on' if msg['on'] else 'off')
         if 'scan' in msg and scan_task.done():
             scan_task = aio.create_task(scan())
         if 'speaker' in msg:
@@ -260,7 +287,7 @@ async def main():
                 await aio.gather(task,return_exceptions=True)
             task = None
             if msg['speaker']:
-                task = aio.create_task(sender.run(msg['speaker'],msg['token'],msg['volume']))
+                task = aio.create_task(sender.run(msg['speaker'],msg['token'],msg['volume'],msg['deadline']))
     if task:
         task.cancel()
         await aio.gather(task,return_exceptions=True)

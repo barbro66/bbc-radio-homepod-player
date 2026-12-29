@@ -13,6 +13,9 @@ class Radio: NSObject, NSApplicationDelegate {
     var buffer = Data()
     let level = NSSlider(value:35,minValue:1,maxValue:100,target:nil,action:nil)
     let levelText = NSTextField(labelWithString:"")
+    // Wall time includes sleep. Only a new request or flowing audio extends it.
+    var deadline: Date?
+    var volumeSet = false
     var progress: Date?
     var waiting = false
     var quitting = false
@@ -164,10 +167,19 @@ class Radio: NSObject, NSApplicationDelegate {
             if !self.quitting && !self.helper.isRunning { self.launchHelper() }
         }
     }
+    @discardableResult func expireIfNeeded(now: Date = Date()) -> Bool {
+        guard let limit = deadline, now >= limit else { return false }
+        end()
+        failure = "Stopped after 15 min without audio"
+        state.stringValue = failure!
+        return true
+    }
     func connectSpeaker() {
+        guard !expireIfNeeded(), let deadline else { return }
         token += 1
         progress = nil
-        send(["speaker":key,"token":token,"volume":level.integerValue,"on":true])
+        send(["speaker":key,"token":token,"volume":volumeSet ? 0 : level.integerValue,
+              "deadline":deadline.timeIntervalSince1970,"on":true])
     }
     func launchHelper() {
         output.fileHandleForReading.readabilityHandler = nil
@@ -192,6 +204,7 @@ class Radio: NSObject, NSApplicationDelegate {
                 if self.helper === process { self.restartHelper() }
             }}
             try helper.run()
+            if expireIfNeeded() { return }
             if remote { connectSpeaker() }
             else if started != nil { send(["on":true]) }
         } catch { restartHelper() }
@@ -218,7 +231,13 @@ class Radio: NSObject, NSApplicationDelegate {
             if let id = m["pinRequested"] as? String { enterPin(id) }
             if let status = m["pairStatus"] as? String { failure = status }
             if remote && m["token"] as? Int == token {
-                if m["receiverStop"] as? Bool == true {
+                if expireIfNeeded() { continue }
+                if m["expired"] as? Bool == true {
+                    end()
+                    failure = "Stopped after 15 min without audio"
+                } else if m["volumeSet"] as? Bool == true {
+                    volumeSet = true
+                } else if m["receiverStop"] as? Bool == true {
                     end()
                 } else if m["needsPair"] as? Bool == true {
                     end()
@@ -227,7 +246,10 @@ class Radio: NSObject, NSApplicationDelegate {
                     progress = nil
                     failure = "Retrying · " + reason
                 } else if m["flowing"] as? Bool == true {
-                    progress = Date()
+                    let audioTime = min(Date(),Date(timeIntervalSince1970:m["at"] as? Double ?? 0))
+                    deadline = audioTime.addingTimeInterval(900)
+                    progress = audioTime
+                    volumeSet = true
                     failure = nil
                 }
             }
@@ -240,6 +262,12 @@ class Radio: NSObject, NSApplicationDelegate {
         try? input.fileHandleForWriting.close()
     }
     @objc func start() {
+        deadline = Date().addingTimeInterval(900)
+        volumeSet = false
+        attempt()
+    }
+    func attempt() {
+        guard !expireIfNeeded() else { return }
         failure = nil
         token += 1
         remote = !test && !key.isEmpty
@@ -256,12 +284,17 @@ class Radio: NSObject, NSApplicationDelegate {
             player = AVPlayer()
             route.player = player
         }
-        player.volume = level.floatValue / 100
+        if !volumeSet {
+            player.volume = level.floatValue / 100
+            volumeSet = true
+        }
         player.replaceCurrentItem(with:AVPlayerItem(url:stream))
         player.play()
         refresh()
     }
     @objc func end() {
+        deadline = nil
+        volumeSet = false
         progress = nil
         waiting = false
         token += 1
@@ -275,18 +308,23 @@ class Radio: NSObject, NSApplicationDelegate {
     }
     @objc func close() { end(); NSApp.terminate(nil) }
     @objc func refresh() {
+        if expireIfNeeded() { return }
         let live = player.timeControlStatus == .playing
         let error = player.currentItem?.error ?? player.error
         let elapsed = -(started?.timeIntervalSinceNow ?? 0)
         if started != nil && !remote && !test {
-            if !live || error != nil {
+            if live && error == nil {
+                deadline = Date().addingTimeInterval(900)
+            } else {
                 if error != nil || elapsed > 25 {
-                    end()
+                    player.pause()
+                    player.replaceCurrentItem(with:nil)
+                    started = nil
                     failure = error?.localizedDescription ?? "Stream stalled"
                     waiting = true
                     let generation = token
                     DispatchQueue.main.asyncAfter(deadline:.now()+5) {
-                        if self.waiting && self.token == generation { self.start() }
+                        if self.waiting && self.token == generation { self.attempt() }
                     }
                 }
             }
@@ -317,5 +355,20 @@ signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let radio = Radio()
+if CommandLine.arguments.contains("--test-expiry") {
+    let now = Date()
+    radio.remote = true
+    radio.started = now
+    radio.deadline = now.addingTimeInterval(900)
+    precondition(!radio.expireIfNeeded(now:now.addingTimeInterval(899)))
+    precondition(radio.expireIfNeeded(now:now.addingTimeInterval(900)))
+    precondition(!radio.remote && radio.started == nil && radio.deadline == nil)
+    radio.waiting = true
+    radio.deadline = now.addingTimeInterval(-3600)
+    radio.attempt()
+    precondition(!radio.waiting && radio.started == nil)
+    print("Expiry boundary and wake from sleep passed")
+    exit(0)
+}
 app.delegate = radio
 app.run()

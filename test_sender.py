@@ -1,7 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch, AsyncMock, Mock
+from unittest.mock import patch, AsyncMock, Mock, ANY
 import sender
 
 class Recovery(IsolatedAsyncioTestCase):
@@ -34,9 +34,9 @@ class Recovery(IsolatedAsyncioTestCase):
         async def consume(src,metadata):
             audio = await sender.pcm(src,44100,2,2)
             await audio.readframes(352)
-            emit.assert_not_called()
+            emit.assert_called_once_with(token=7,volumeSet=True)
             await audio.readframes(352)
-            emit.assert_called_once_with(token=7,flowing=True)
+            emit.assert_called_with(token=7,flowing=True,at=ANY)
         client.stream.stream_file = consume
         proc = SimpleNamespace(stdout=reader,returncode=0)
         with patch('sender.emit') as emit, patch('sender.pyatv.connect',AsyncMock(return_value=client)), patch('sender.aio.create_subprocess_exec',AsyncMock(return_value=proc)):
@@ -61,7 +61,7 @@ class Recovery(IsolatedAsyncioTestCase):
                 channel.handle_received()
                 self.assertIn(b"200 OK",channel.send.call_args.args[0])
                 if cmd == "play":
-                    emit.assert_not_called()
+                    emit.assert_called_once_with(token=9,volumeSet=True)
             await asyncio.sleep(0)
         client.stream.stream_file = consume
         proc = SimpleNamespace(stdout=asyncio.StreamReader(),returncode=0)
@@ -69,7 +69,7 @@ class Recovery(IsolatedAsyncioTestCase):
             task = asyncio.create_task(self.sender.run('pod',9,35))
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(task,2)
-            emit.assert_called_once_with(token=9,receiverStop=True)
+            emit.assert_called_with(token=9,receiverStop=True)
             self.assertIsNone(sender.RadioEvents.active)
 
     def test_media_remote_codes(self):
@@ -90,3 +90,37 @@ class Recovery(IsolatedAsyncioTestCase):
             ("TEARDOWN","*",b"",None)]:
             req = SimpleNamespace(method=method,path=path,body=body)
             self.assertEqual(sender.transport_command(req),result)
+
+    async def test_wake_after_deadline_never_connects(self):
+        self.sender.play = AsyncMock()
+        with patch("sender.time.time",return_value=8*3600), patch("sender.emit") as emit:
+            await self.sender.run("pod",4,35,deadline=900)
+            emit.assert_called_once_with(token=4,expired=True)
+            self.sender.play.assert_not_called()
+
+    async def test_expiry_during_scan(self):
+        self.sender.devices.clear()
+        with patch("sender.time.time",return_value=899) as clock, patch("sender.emit") as emit:
+            async def scan():
+                clock.return_value = 900
+                self.sender.devices["pod"] = self.new
+            self.sender.scan = scan
+            self.sender.play = AsyncMock()
+            await self.sender.run("pod",4,35,deadline=900)
+            self.sender.play.assert_not_called()
+            emit.assert_called_once_with(token=4,expired=True)
+
+    async def test_volume_only_once_across_disconnects(self):
+        client = Mock()
+        client.audio.set_volume = AsyncMock()
+        client.stream.stream_file = AsyncMock(side_effect=[RuntimeError("dropped"),asyncio.CancelledError()])
+        proc = SimpleNamespace(stdout=asyncio.StreamReader(),returncode=0)
+        with patch("sender.pyatv.scan",AsyncMock(return_value=[self.new])), patch("sender.pyatv.connect",AsyncMock(return_value=client)), patch("sender.aio.create_subprocess_exec",AsyncMock(return_value=proc)):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.sender.run("pod",5,35)
+            self.assertEqual(client.stream.stream_file.await_count,2)
+            client.audio.set_volume.assert_awaited_once_with(35)
+            with self.assertRaises(asyncio.CancelledError):
+                client.stream.stream_file.side_effect = asyncio.CancelledError()
+                await self.sender.run("pod",6,0)
+            client.audio.set_volume.assert_awaited_once_with(35)

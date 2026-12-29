@@ -14,7 +14,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 mkdir -p "$app/Contents/Resources"
-cp sender.py "$app/Contents/Resources/"
+cp sender.py stations.json "$app/Contents/Resources/"
 echo "${RADIO_RUNTIME:-$PWD/.venv/bin/python}" > "$app/Contents/Resources/runtime"
 swiftc -module-cache-path "$TMPDIR/radio4-cache" main.swift -o "$app/Contents/MacOS/Radio4"
 xattr -cr "$app"

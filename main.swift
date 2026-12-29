@@ -2,9 +2,19 @@ import Cocoa
 import AVKit
 import ServiceManagement
 
-let stream = URL(string: "https://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d96000.norewind.m3u8")!
+struct Station: Decodable {
+    let id: String
+    let name: String
+    let url: URL
+}
+let stations = try JSONDecoder().decode([Station].self, from: Data(contentsOf: Bundle.main.url(forResource:"stations",withExtension:"json")!))
 class Radio: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:505),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:568),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let stationMenu = NSPopUpButton()
+    var station: Station {
+        stations.first { $0.id == UserDefaults.standard.string(forKey:"stationID") } ??
+            stations.first { $0.id == "bbc_radio_fourfm" }!
+    }
     let speaker = NSPopUpButton()
     let hint = NSTextField(wrappingLabelWithString:"")
     let home = NSTextField(labelWithString:"Starting HomeKit…")
@@ -32,7 +42,7 @@ class Radio: NSObject, NSApplicationDelegate {
     var started: Date?
     let test = CommandLine.arguments.contains("--test")
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.title = "Radio 4"
+        window.title = "BBC Radio"
         window.isReleasedWhenClosed = false
         window.center()
         let menu = NSMenu()
@@ -44,12 +54,21 @@ class Radio: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = menu
         player.allowsExternalPlayback = true
         func place(_ v:NSView,_ x:Int,_ y:Int,_ w:Int,_ h:Int) {
-            v.frame = NSRect(x:x+23,y:y+270+(y >= 0 ? 40 : 0),width:w,height:h)
+            v.frame = NSRect(x:x+23,y:y+270+(y >= 0 ? 40 : 0)+(y >= 34 ? 20 : 0)+(y >= 76 ? 22 : 0),width:w,height:h)
             window.contentView!.addSubview(v)
         }
-        let title = NSTextField(labelWithString:"BBC Radio 4")
-        title.font = .systemFont(ofSize:21,weight:.bold)
-        place(title,20,145,220,30)
+        let label = NSTextField(labelWithString:"Station")
+        label.font = .systemFont(ofSize:12,weight:.medium)
+        label.textColor = .secondaryLabelColor
+        place(label,21,181,150,18)
+        stationMenu.addItems(withTitles:stations.map { $0.name })
+        stationMenu.selectItem(withTitle:station.name)
+        stationMenu.controlSize = .large
+        stationMenu.font = .systemFont(ofSize:17,weight:.semibold)
+        stationMenu.target = self
+        stationMenu.action = #selector(selectStation)
+        stationMenu.toolTip = "The Radio Four switch and alarms play this station"
+        place(stationMenu,14,143,315,38)
         state.textColor = .secondaryLabelColor
         state.lineBreakMode = .byTruncatingTail
         place(state,21,121,310,20)
@@ -64,6 +83,10 @@ class Radio: NSObject, NSApplicationDelegate {
         route.player = player
         route.toolTip = "Choose a HomePod or other AirPlay speaker"
         place(route,274,76,38,36)
+        let destination = NSTextField(labelWithString:"AirPlay speaker")
+        destination.font = label.font
+        destination.textColor = .secondaryLabelColor
+        place(destination,21,74,250,18)
         speaker.target = self
         speaker.action = #selector(selectSpeaker)
         populate([:])
@@ -71,7 +94,7 @@ class Radio: NSObject, NSApplicationDelegate {
         place(NSButton(title:"Pair",target:self,action:#selector(pairSpeaker)),196,34,64,32)
         place(NSButton(title:"Scan",target:self,action:#selector(scan)),257,34,72,32)
         hint.font = .systemFont(ofSize:12)
-        place(hint,21,0,316,32)
+        place(hint,21,1,310,48)
         level.doubleValue = UserDefaults.standard.object(forKey:"level") as? Double ?? 35
         level.target = self
         level.action = #selector(volumeChanged)
@@ -112,13 +135,25 @@ class Radio: NSObject, NSApplicationDelegate {
         } catch { NSAlert(error:error).runModal() }
         b.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
+    @objc func selectStation() {
+        let selection = stations[stationMenu.indexOfSelectedItem]
+        guard selection.id != station.id else { return }
+        UserDefaults.standard.set(selection.id,forKey:"stationID")
+        if started != nil || waiting {
+            deadline = Date().addingTimeInterval(900)
+            attempt()
+        } else {
+            failure = nil
+            refresh()
+        }
+    }
     func updateHint() {
         if key.isEmpty {
             hint.stringValue = "For Homeview, click the AirPlay icon beside Stop, choose Barry Homeview, then press Play."
         } else if speaker.title.localizedCaseInsensitiveContains("Homeview") {
             hint.stringValue = "Choose Mac / manual AirPlay above. Then use the AirPlay icon beside Stop to select Homeview."
         } else {
-            hint.stringValue = "Play and Apple Home both use the selected speaker. Say “Siri, turn on Radio Four” to start."
+            hint.stringValue = "When you turn on the Radio Four switch in Apple Home, the selected station plays on \(speaker.title)."
         }
     }
     func populate(_ devices:[String:String]) {
@@ -189,7 +224,7 @@ class Radio: NSObject, NSApplicationDelegate {
         guard !expireIfNeeded(), let deadline else { return }
         token += 1
         progress = nil
-        send(["speaker":key,"token":token,"volume":volumeSet ? 0 : level.integerValue,
+        send(["speaker":key,"station":station.id,"token":token,"volume":volumeSet ? 0 : level.integerValue,
               "deadline":deadline.timeIntervalSince1970,"on":true])
     }
     func launchHelper() {
@@ -203,7 +238,7 @@ class Radio: NSObject, NSApplicationDelegate {
         do {
             let runtime = try String(contentsOf:root.appendingPathComponent("runtime"),encoding:.utf8)
             helper.executableURL = URL(fileURLWithPath:runtime.trimmingCharacters(in:.whitespacesAndNewlines))
-            helper.arguments = [root.appendingPathComponent("sender.py").path,stream.absoluteString]
+            helper.arguments = [root.appendingPathComponent("sender.py").path]
             helper.standardInput = input
             helper.standardOutput = output
             output.fileHandleForReading.readabilityHandler = { handle in
@@ -299,7 +334,7 @@ class Radio: NSObject, NSApplicationDelegate {
             player.volume = level.floatValue / 100
             volumeSet = true
         }
-        player.replaceCurrentItem(with:AVPlayerItem(url:stream))
+        player.replaceCurrentItem(with:AVPlayerItem(url:station.url))
         player.play()
         refresh()
     }

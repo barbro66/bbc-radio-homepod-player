@@ -98,6 +98,7 @@ class Expired(Exception):
 class Sender:
     def __init__(self, loop, url):
         self.loop, self.url = loop, url
+        self.title = "BBC Radio 4"
         self.devices = {}
         self.storage = None
         self.deadline = float("inf")
@@ -185,7 +186,8 @@ class Sender:
                 self.flowing = True
                 emit(token=token,flowing=True,at=now)
             proc.stdout.radio_progress = progress
-            await client.stream.stream_file(proc.stdout,metadata=MediaMetadata(title='BBC Radio 4'))
+            proc.stdout.station_title = self.title
+            await client.stream.stream_file(proc.stdout,metadata=MediaMetadata(title=self.title))
         finally:
             RadioEvents.active = None
             events.info("stream closed")
@@ -218,7 +220,8 @@ async def main():
     driver.add_accessory(accessory=switch)
     reader = aio.StreamReader()
     await loop.connect_read_pipe(lambda:aio.StreamReaderProtocol(reader),sys.stdin)
-    sender = Sender(loop,sys.argv[1])
+    stations = {s["id"]:s for s in json.loads(pathlib.Path(__file__).with_name("stations.json").read_text())}
+    sender = Sender(loop,stations["bbc_radio_fourfm"]["url"])
     sender.storage = FileStorage(str(folder/'airplay.json'),loop)
     await sender.storage.load()
     scan = sender.scan
@@ -287,6 +290,9 @@ async def main():
                 await aio.gather(task,return_exceptions=True)
             task = None
             if msg['speaker']:
+                station = stations[msg["station"]]
+                sender.url, sender.title = station["url"], station["name"]
+                events.info("station %s",sender.title)
                 task = aio.create_task(sender.run(msg['speaker'],msg['token'],msg['volume'],msg['deadline']))
     if task:
         task.cancel()
@@ -304,7 +310,7 @@ class LiveAudio(raop.AudioSource):
         self.reader = reader
         self.last = None
     async def get_metadata(self):
-        return MediaMetadata(title="BBC Radio 4")
+        return MediaMetadata(title=getattr(self.reader,"station_title","BBC Radio 4"))
     async def readframes(self, nframes):
         try:
             data = await aio.wait_for(self.reader.readexactly(4*nframes),20)

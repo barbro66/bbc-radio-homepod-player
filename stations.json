@@ -1,0 +1,102 @@
+[
+  {
+    "id": "bbc_radio_one",
+    "name": "BBC Radio 1",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_1xtra",
+    "name": "BBC Radio 1Xtra",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_one_dance",
+    "name": "BBC Radio 1 Dance",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_62063831/live/ww/bbc_radio_one_dance/bbc_radio_one_dance.isml/bbc_radio_one_dance-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_one_anthems",
+    "name": "BBC Radio 1 Anthems",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_11351741/live/ww/bbc_radio_one_anthems/bbc_radio_one_anthems.isml/bbc_radio_one_anthems-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_two",
+    "name": "BBC Radio 2",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_74208725/live/ww/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_three",
+    "name": "BBC Radio 3",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_23461179/live/ww/bbc_radio_three/bbc_radio_three.isml/bbc_radio_three-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_three_unwind",
+    "name": "BBC Radio 3 Unwind",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_30624046/live/ww/bbc_radio_three_unwind/bbc_radio_three_unwind.isml/bbc_radio_three_unwind-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_fourfm",
+    "name": "BBC Radio 4",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_four_extra",
+    "name": "BBC Radio 4 Extra",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_26173715/live/ww/bbc_radio_four_extra/bbc_radio_four_extra.isml/bbc_radio_four_extra-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_five_live",
+    "name": "BBC Radio 5 Live",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_89021708/live/ww/bbc_radio_five_live/bbc_radio_five_live.isml/bbc_radio_five_live-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_6music",
+    "name": "BBC Radio 6 Music",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_asian_network",
+    "name": "BBC Asian Network",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_22108647/live/ww/bbc_asian_network/bbc_asian_network.isml/bbc_asian_network-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_world_service",
+    "name": "BBC World Service",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_87948813/live/ww/bbc_world_service/bbc_world_service.isml/bbc_world_service-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_scotland_fm",
+    "name": "BBC Radio Scotland",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_43322914/live/ww/bbc_radio_scotland_fm/bbc_radio_scotland_fm.isml/bbc_radio_scotland_fm-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_nan_gaidheal",
+    "name": "BBC Radio nan Gàidheal",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_01935182/live/ww/bbc_radio_nan_gaidheal/bbc_radio_nan_gaidheal.isml/bbc_radio_nan_gaidheal-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_wales_fm",
+    "name": "BBC Radio Wales",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_97517794/live/ww/bbc_radio_wales_fm/bbc_radio_wales_fm.isml/bbc_radio_wales_fm-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_cymru",
+    "name": "BBC Radio Cymru",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_24792333/live/ww/bbc_radio_cymru/bbc_radio_cymru.isml/bbc_radio_cymru-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_cymru_2",
+    "name": "BBC Radio Cymru 2",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_98610936/live/ww/bbc_radio_cymru_2/bbc_radio_cymru_2.isml/bbc_radio_cymru_2-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_ulster",
+    "name": "BBC Radio Ulster",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_31244774/live/ww/bbc_radio_ulster/bbc_radio_ulster.isml/bbc_radio_ulster-audio%3d96000.norewind.m3u8"
+  },
+  {
+    "id": "bbc_radio_foyle",
+    "name": "BBC Radio Foyle",
+    "url": "https://as-hls-ww-live.akamaized.net/pool_43178797/live/ww/bbc_radio_foyle/bbc_radio_foyle.isml/bbc_radio_foyle-audio%3d96000.norewind.m3u8"
+  }
+]

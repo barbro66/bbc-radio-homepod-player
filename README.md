@@ -6,6 +6,17 @@ This is an independent, unofficial project. I am not affiliated with, endorsed b
 
 ![The player window, stopped on BBC Radio 4 with the Bedroom HomePod selected](docs/screenshot.png)
 
+## What the switch is for
+
+The app adds an on/off switch called **BBC Radio** to the Apple Home app, like the switch for a lamp or a plug. Turning it on starts the radio on your speaker, and turning it off stops it. Because it is an ordinary Apple Home switch, everything that can control Apple Home can control the radio:
+
+- Siri, on a HomePod, iPhone, Watch or CarPlay: “Siri, turn on BBC Radio”.
+- Automations in the Home app. A time-based automation that turns the switch on at 07:00 on weekdays is a radio alarm. Another can turn it off when you leave home.
+- Scenes, such as a “Good morning” scene that turns on the lights and the radio together.
+- The Home app and Control Centre, from anywhere, if you have a home hub such as a HomePod or Apple TV.
+
+You can also give single stations their own switches (see Advanced Options), for example “Siri, turn on BBC Radio 3”.
+
 ## Install on an Apple silicon Mac
 
 [Download BBC.Radio.HomePod.Player.dmg](https://github.com/barbro66/bbc-radio-homepod-player/releases/latest/download/BBC.Radio.HomePod.Player.dmg) (57 MB), open it and drag the app to Applications. It needs an Apple silicon Mac with macOS 27 or later. The app carries its own helper and FFmpeg, so Homebrew, Python and Terminal are not needed. The app is unsigned: the first time, open it with a right-click and **Open**, or allow it under System Settings, Privacy & Security.

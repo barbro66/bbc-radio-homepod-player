@@ -43,3 +43,48 @@ class Recovery(IsolatedAsyncioTestCase):
             await self.sender.play(self.new,7,32)
             client.audio.set_volume.assert_awaited_once_with(32)
             client.close.assert_called_once()
+
+    async def test_event_ack_and_cancel_without_retry(self):
+        import plistlib
+        from pyatv.support.http import HttpRequest
+        client = Mock()
+        client.audio.set_volume = AsyncMock()
+        async def consume(src,metadata):
+            channel = object.__new__(sender.RadioEvents)
+            channel.callback = sender.RadioEvents.active
+            channel.send = Mock()
+            channel.buffer = b""
+            for cmd in ("play","pause"):
+                body = plistlib.dumps({"type":"sendMediaRemoteCommand","params":{"command":cmd}},fmt=plistlib.FMT_BINARY)
+                request = HttpRequest("POST","/command","RTSP","1.0",{"CSeq":"1","Content-Type":"application/x-apple-binary-plist"},body)
+                channel.buffer += channel.format_request(request)
+                channel.handle_received()
+                self.assertIn(b"200 OK",channel.send.call_args.args[0])
+                if cmd == "play":
+                    emit.assert_not_called()
+            await asyncio.sleep(0)
+        client.stream.stream_file = consume
+        proc = SimpleNamespace(stdout=asyncio.StreamReader(),returncode=0)
+        with patch('sender.emit') as emit, patch('sender.pyatv.connect',AsyncMock(return_value=client)), patch('sender.aio.create_subprocess_exec',AsyncMock(return_value=proc)):
+            task = asyncio.create_task(self.sender.run('pod',9,35))
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task,2)
+            emit.assert_called_once_with(token=9,receiverStop=True)
+            self.assertIsNone(sender.RadioEvents.active)
+
+    def test_media_remote_codes(self):
+        import plistlib
+        for code, expected in enumerate([None,"pause","toggle","stop",None,None]):
+            body = plistlib.dumps(dict(type="sendMediaRemoteCommand",modernMediaRemoteCommand=code),fmt=plistlib.FMT_BINARY)
+            request = SimpleNamespace(method="POST",path="/command",body=body)
+            self.assertEqual(sender.transport_command(request),expected)
+
+    def test_only_explicit_transport_requests(self):
+        for method,path,body,result in [
+            ("POST","/stop",b"","stop"),("PAUSE","*",b"","pause"),
+            ("POST","/event",b'{"type":"stop"}',"stop"),
+            ("POST","/event",b'{"title":"pause"}',None),
+            ("POST","/command",b"invalid",None),
+            ("TEARDOWN","*",b"",None)]:
+            req = SimpleNamespace(method=method,path=path,body=body)
+            self.assertEqual(sender.transport_command(req),result)

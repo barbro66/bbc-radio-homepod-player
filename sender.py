@@ -7,6 +7,74 @@ from pyhap.accessory import Accessory
 from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import CATEGORY_SWITCH
 
+import logging, plistlib
+from logging.handlers import RotatingFileHandler
+from pyatv.protocols.raop.protocols import airplayv2
+
+events = logging.getLogger("radio4.events")
+
+def transport_command(request):
+    """Only explicit transport commands count. Disconnects still retry."""
+    method = request.method.lower()
+    if method in ("stop", "pause"):
+        return method
+    path = request.path.partition("?")[0].lower()
+    if method != "post":
+        return None
+    if path in ("/stop", "/pause", "/ctrl-int/1/stop", "/ctrl-int/1/pause"):
+        return path.rsplit("/",1)[1]
+    if path not in ("/command", "/event", "/remotecontrol"):
+        return None
+    body = request.body
+    if not body or len(body) > 65536:
+        return None
+    if isinstance(body, str):
+        body = body.encode()
+    try:
+        payload = plistlib.loads(body) if body.startswith((b"bplist",b"<")) else json.loads(body)
+    except Exception:
+        return None
+    if not isinstance(payload,dict):
+        return None
+    kind = payload.get("type")
+    # AirPlay 2 MediaRemote commands are integers at the plist root.
+    if kind == "sendMediaRemoteCommand":
+        code = payload.get("modernMediaRemoteCommand")
+        if type(code) is int:
+            return {1:"pause",2:"toggle",3:"stop"}.get(code)
+    if kind in ("stop","pause"):
+        return kind
+    params = payload.get("params",{})
+    for obj in (payload,params):
+        if isinstance(obj,dict):
+            cmd = obj.get("command")
+            if isinstance(cmd,str) and cmd.lower() in ("pause","stop"):
+                return cmd.lower()
+    return None
+
+class RadioEvents(airplayv2.EventChannel):
+    """Keep pyatv's normal replies. Capture the session at channel creation."""
+    active = None
+
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.callback = RadioEvents.active
+        events.info("channel opened")
+
+    def parse_request(self,data):
+        result = super().parse_request(data)
+        request = result[0]
+        if request:
+            cmd = transport_command(request)
+            path = request.path.partition("?")[0]
+            events.info("event %s bytes=%d command=%s",
+                        path if path in ("/command","/event","/pause","/stop","/feedback") else "other",
+                        len(request.body or b""),cmd or "-")
+            if cmd and self.callback:
+                self.callback(cmd)
+        return result
+
+
 def emit(**data):
     print(json.dumps(data), flush=True)
 
@@ -20,6 +88,7 @@ class Sender:
         self.loop, self.url = loop, url
         self.devices = {}
         self.storage = None
+        self.flowing = False
         self.lock = aio.Lock()
 
     async def scan(self):
@@ -63,16 +132,28 @@ class Sender:
 
     async def play(self,device,token,volume):
         client = proc = None
+        owner = aio.current_task()
+        def stop_from_receiver(command):
+            if RadioEvents.active is stop_from_receiver and not owner.cancelling():
+                events.info("receiver %s, ending stream",command)
+                emit(token=token,receiverStop=True)
+                owner.cancel()
+        RadioEvents.active = stop_from_receiver
+        events.info("starting stream")
         try:
             client = await aio.wait_for(pyatv.connect(device,self.loop,protocol=Protocol.RAOP,storage=self.storage),12)
             await aio.wait_for(client.audio.set_volume(float(max(1,min(100,volume)))),5)
             proc = await aio.create_subprocess_exec('/opt/homebrew/bin/ffmpeg','-nostdin','-loglevel','error','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
             def progress():
+                if not self.flowing:
+                    events.info("audio flowing")
                 self.flowing = True
                 emit(token=token,flowing=True)
             proc.stdout.radio_progress = progress
             await client.stream.stream_file(proc.stdout,metadata=MediaMetadata(title='BBC Radio 4'))
         finally:
+            RadioEvents.active = None
+            events.info("stream closed")
             if client:
                 client.close()
             if proc and proc.returncode is None:
@@ -86,11 +167,19 @@ async def main():
     os.umask(0o077)
     folder = pathlib.Path.home()/'Library/Application Support/Radio4'
     folder.mkdir(parents=True, exist_ok=True)
+    log = RotatingFileHandler(folder/"events.log",maxBytes=65536,backupCount=1)
+    log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    events.addHandler(log)
+    events.setLevel(logging.INFO)
+    events.info("helper started")
     loop = aio.get_running_loop()
     driver = AccessoryDriver(loop=loop, port=51848, persist_file=str(folder/'pairing'))
     switch = Switch(driver,'Radio Four')
     on = switch.add_preload_service('Switch').get_characteristic('On')
-    on.setter_callback = lambda value: emit(command='play' if value else 'stop')
+    def home_command(value):
+        events.info("Home switch %s", "on" if value else "off")
+        emit(command='play' if value else 'stop')
+    on.setter_callback = home_command
     driver.add_accessory(accessory=switch)
     reader = aio.StreamReader()
     await loop.connect_read_pipe(lambda:aio.StreamReaderProtocol(reader),sys.stdin)
@@ -200,5 +289,6 @@ async def pcm(reader, rate, channels, width):
     return LiveAudio(reader)
 
 if __name__ == '__main__':
+    airplayv2.EventChannel = RadioEvents
     raop.open_source = pcm
     aio.run(main())

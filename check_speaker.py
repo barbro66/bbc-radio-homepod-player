@@ -14,6 +14,7 @@ async def check(name):
         reader.feed_eof()
         reader.radio_progress = lambda: print("Sending silent frames",flush=True)
         sender.raop.open_source = sender.pcm
+        sender.airplayv2.EventChannel = sender.RadioEvents
         await client.stream.stream_file(reader,metadata=sender.MediaMetadata(title="Radio 4 silent test"))
         print("Completed silent AirPlay stream")
     finally:

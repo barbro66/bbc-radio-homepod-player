@@ -218,7 +218,9 @@ class Radio: NSObject, NSApplicationDelegate {
             if let id = m["pinRequested"] as? String { enterPin(id) }
             if let status = m["pairStatus"] as? String { failure = status }
             if remote && m["token"] as? Int == token {
-                if m["needsPair"] as? Bool == true {
+                if m["receiverStop"] as? Bool == true {
+                    end()
+                } else if m["needsPair"] as? Bool == true {
                     end()
                     failure = "AirPlay authorization needed. Click Pair."
                 } else if let reason = m["retrying"] as? String {

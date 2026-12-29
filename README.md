@@ -31,11 +31,11 @@ Quit the player before you replace it.
 
 ## First launch
 
-1. Allow local network access if macOS asks. The app starts stopped on BBC Radio 4 at 35% with **Mac / manual AirPlay** selected. Press **Play** to listen locally.
-2. For automatic playback, select a HomePod in **Play on**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
-3. On an iPhone, open Home, tap **+**, choose **Add Accessory** and scan the QR code in the Mac app. The software accessory is uncertified. Keep its QR code private.
-4. Say “Siri, turn on BBC Radio” or “Siri, turn off BBC Radio”. You can also add the switch to a scene or a time-based Home automation.
-5. Enable **Open at login** if desired. Closing the window keeps the app running. Quitting disconnects the switch.
+1. Allow local network access if macOS asks. The app starts stopped on BBC Radio 4, at 35% volume, with **System AirPlay (multiple speakers)** selected under **Play on**. Press **Play** to listen on the Mac. With this choice, an AirPlay icon appears beside the menu, and you can send the sound to one or more speakers from there.
+2. For Siri and automations, choose your HomePod under **Play on**. If it is not in the list, open **Advanced Options** and click **Scan again**.
+3. The window shows a QR code until the radio is in Apple Home. On an iPhone, open Home, tap **+**, choose **Add Accessory** and scan the code. Apple Home warns that the accessory is uncertified, which is expected. Keep the QR code private.
+4. When the window shows a green dot and **Apple Home connected**, say “Siri, turn on BBC Radio” or “Siri, turn off BBC Radio”. You can also add the switch to a scene or a time-based Home automation.
+5. To start the app with the Mac, tick **Open at login** in Advanced Options. Closing the window keeps the app running. Quitting disconnects the switch.
 
 The station menu in the main window changes what you hear now. The **BBC Radio** switch and its automations play the station set in Advanced Options, so listening to another station does not change an alarm. The volume slider sets the start volume while the radio is stopped, and only the current volume while it plays.
 
@@ -45,13 +45,15 @@ The station menu in the main window changes what you hear now. The **BBC Radio**
 - Tick any combination of stations to expose them as additional switches in Apple Home. They may appear grouped under the BBC Radio accessory. Turning on a station switch retunes the same speaker without changing the default station. Only one stream plays at a time.
 - Click **Add stream URL** to save a unique name and a direct public HTTP or HTTPS audio URL. Use HTTPS when possible. A station webpage is not a stream. Custom URLs are stored in local preferences, so avoid credentials and private tokens. Tick the new station to include it in Home.
 - Click **Update BBC URLs** to check [the bpsib GitHub gist](https://gist.github.com/bpsib/67089b959e4fa898af69fea59ad74bc3). The app checks matching international 96 kbps HLS entries on the BBC distribution host, uses HTTPS and validates changed playlists before offering an update. UK-only, unmatched and custom stations stay unchanged.
+- **Scan again** looks for speakers on the network. **Pair with code** repeats the one-time pairing for a receiver that shows a code.
+- **Open at login** starts the app with the Mac, without showing its window.
 
 ## Playback and limitations
 
 - The Mac must be awake, logged in, running the app and on the same local network as the speaker. Test scheduled playback before relying on it. There is no backup alarm.
 - The start volume applies once per playback request. A failed connection triggers a fresh scan. The app stops retrying after 15 minutes without audio and turns the switch off.
 - On a tested HomePod mini, “Siri, stop” sent a pause event. Pause ends the live stream. Other receivers may behave differently. A plain disconnection can trigger a retry even when another person takes over playback.
-- **Pair with code** in Advanced Options is for receivers that display an AirPlay PIN. On a screenless HomePod, check speaker access in Apple Home. If a Homeview displays no PIN, try **System AirPlay (multiple speakers)** and the AirPlay icon instead. Automatic Homeview playback is unverified.
+- A HomePod needs no pairing. If it refuses the connection, check speaker access in Apple Home. A receiver with a screen, such as an Apple HomeView or Apple TV, asks for a one-time code: press Play, and type the code that the receiver shows. If no code appears, choose **System AirPlay (multiple speakers)** and use the AirPlay icon instead. HomeView playback is unverified.
 - Programme rights, regional restrictions and stream changes can affect availability. The [station list](stations.json) uses public international playlists. The [community stream directory](https://gist.github.com/bpsib/67089b959e4fa898af69fea59ad74bc3) is a useful reference for updates.
 
 ## Privacy and troubleshooting

@@ -10,21 +10,21 @@ app="$stage/$name"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>Radio4</string>
+<key>CFBundleExecutable</key><string>BBCRadioPlayer</string>
 <key>CFBundleName</key><string>BBC Radio HomePod Player</string>
 <key>CFBundleDisplayName</key><string>BBC Radio HomePod Player</string>
 <key>CFBundleIdentifier</key><string>local.barry.radio4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Find AirPlay speakers and connect to Apple Home on your network.</string>
 <key>NSBonjourServices</key><array><string>_raop._tcp</string><string>_airplay._tcp</string><string>_hap._tcp</string></array>
 </dict></plist>
 PLIST
-cache="${TMPDIR:-/tmp}/radio4-cache"
+cache="${TMPDIR:-/tmp}/bbc-radio-cache"
 swiftc -parse-as-library -module-cache-path "$cache" make-icon.swift Artwork.swift -o "$stage/make-icon"
 mkdir "$stage/AppIcon.iconset"
 "$stage/make-icon" "$stage/AppIcon.iconset"
@@ -40,7 +40,7 @@ else
     cp sender.py "$app/Contents/Resources/"
     echo "${RADIO_RUNTIME:-$PWD/.venv/bin/python}" > "$app/Contents/Resources/runtime"
 fi
-swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$cache" main.swift GistUpdates.swift PlayerUI.swift Artwork.swift -o "$app/Contents/MacOS/Radio4"
+swiftc -O -target arm64-apple-macos13.0 -module-cache-path "$cache" main.swift GistUpdates.swift PlayerUI.swift Artwork.swift -o "$app/Contents/MacOS/BBCRadioPlayer"
 xattr -cr "$app"
 codesign --force --sign - "$app"
 codesign --verify --deep "$app"

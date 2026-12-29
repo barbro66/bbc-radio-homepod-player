@@ -11,7 +11,7 @@ import logging, plistlib, time
 from logging.handlers import RotatingFileHandler
 from pyatv.protocols.raop.protocols import airplayv2
 
-events = logging.getLogger("radio4.events")
+events = logging.getLogger("radio.events")
 
 def transport_command(request):
     """Only explicit transport commands count. Disconnects still retry."""
@@ -280,7 +280,12 @@ async def main():
     os.umask(0o077)
     # A test copy of the app passes its own folder, port and name, so it starts
     # as a fresh install and leaves the real pairing alone.
-    folder = pathlib.Path.home()/'Library/Application Support'/os.environ.get("RADIO4_FOLDER","Radio4")
+    support = pathlib.Path.home()/'Library/Application Support'
+    folder = support/os.environ.get("RADIO_FOLDER","BBC Radio HomePod Player")
+    old = support/"Radio4"
+    if "RADIO_FOLDER" not in os.environ and old.is_dir() and not folder.exists():
+        # The name from before version 1.0.1. Moving it keeps the Apple Home pairing.
+        old.rename(folder)
     folder.mkdir(parents=True, exist_ok=True)
     log = RotatingFileHandler(folder/"events.log",maxBytes=65536,backupCount=1)
     log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
@@ -288,8 +293,8 @@ async def main():
     events.setLevel(logging.INFO)
     events.info("helper started")
     loop = aio.get_running_loop()
-    driver = AccessoryDriver(loop=loop, port=int(os.environ.get("RADIO4_PORT","51848")), persist_file=str(folder/'pairing'))
-    switch = Switch(driver,os.environ.get("RADIO4_NAME","BBC Radio"))
+    driver = AccessoryDriver(loop=loop, port=int(os.environ.get("RADIO_PORT","51848")), persist_file=str(folder/'pairing'))
+    switch = Switch(driver,os.environ.get("RADIO_NAME","BBC Radio"))
     controls = StationSwitches(switch)
     reader = aio.StreamReader()
     await loop.connect_read_pipe(lambda:aio.StreamReaderProtocol(reader),sys.stdin)

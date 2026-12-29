@@ -58,7 +58,7 @@ The station menu in the main window changes what you hear now. The **BBC Radio**
 
 ## Privacy and troubleshooting
 
-HomeKit pairing identity, optional AirPlay credentials, a rotating diagnostic log and the Python runtime live under `~/Library/Application Support/Radio4`. Keep that folder private. Pairing files are local and unencrypted. Do not upload them, the setup QR code or raw logs. The helper advertises a HomeKit switch on the local network using TCP port 51848 and Bonjour.
+HomeKit pairing identity, optional AirPlay credentials, a rotating diagnostic log and the Python runtime live under `~/Library/Application Support/BBC Radio HomePod Player`. Keep that folder private. Pairing files are local and unencrypted. Do not upload them, the setup QR code or raw logs. The helper advertises a HomeKit switch on the local network using TCP port 51848 and Bonjour.
 
 ## Development
 
@@ -67,7 +67,7 @@ uv venv --python 3.13
 uv pip install -r requirements.txt
 .venv/bin/python -m unittest -v
 sh build.sh
-"./BBC Radio HomePod Player.app/Contents/MacOS/Radio4" --test-expiry
+"./BBC Radio HomePod Player.app/Contents/MacOS/BBCRadioPlayer" --test-expiry
 ```
 
 `build.sh` makes a development app that runs `sender.py` from the local virtual environment and uses FFmpeg from `/opt/homebrew/bin`. `sh install.sh` installs that kind of build with a private runtime.

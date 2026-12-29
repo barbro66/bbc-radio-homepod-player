@@ -388,9 +388,9 @@ class Radio: NSObject, NSApplicationDelegate {
             }
             if testCopy {
                 var environment = ProcessInfo.processInfo.environment
-                environment["RADIO4_FOLDER"] = "Radio4-fresh-test"
-                environment["RADIO4_PORT"] = "51849"
-                environment["RADIO4_NAME"] = switchName
+                environment["RADIO_FOLDER"] = "BBC Radio HomePod Player fresh test"
+                environment["RADIO_PORT"] = "51849"
+                environment["RADIO_NAME"] = switchName
                 helper.environment = environment
             }
             helper.standardInput = input

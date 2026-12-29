@@ -2,12 +2,12 @@
 set -eu
 cd "$(dirname "$0")"
 name="BBC Radio HomePod Player.app"
-support="$HOME/Library/Application Support/Radio4"
+support="$HOME/Library/Application Support/BBC Radio HomePod Player"
 for cmd in uv swiftc codesign; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }
 done
 test -x /opt/homebrew/bin/ffmpeg || { echo "Install FFmpeg with Homebrew first." >&2; exit 1; }
-if pgrep -x Radio4 >/dev/null; then
+if pgrep -x BBCRadioPlayer >/dev/null; then
     echo "Quit the radio player before installing." >&2
     exit 1
 fi

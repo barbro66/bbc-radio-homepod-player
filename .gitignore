@@ -8,3 +8,6 @@ Radio 4.app/
 airplay.json
 pairing
 submission/
+.packaging/
+release/
+.pyibuild/

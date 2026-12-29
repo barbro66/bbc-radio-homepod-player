@@ -153,3 +153,23 @@ class HomeStations(IsolatedAsyncioTestCase):
             switches.configure([second,first])
             self.assertEqual(accessory.iid_manager.get_iid(other),iid)
             self.assertEqual(accessory.iid_manager.get_iid(switches.services[""].get_characteristic("On")),primary)
+
+class PairingName(IsolatedAsyncioTestCase):
+    async def test_client_name_only_during_pairing(self):
+        from pyatv.protocols.airplay.auth import hap
+        seen = []
+        class Http:
+            async def post(self,path,body=None,headers=None):
+                seen.append((path,dict(headers)))
+                raise RuntimeError("stop")
+        original = hap.AirPlayHapPairSetupProcedure.start_pairing
+        try:
+            sender.name_pairing_client("Radio")
+            procedure = hap.AirPlayHapPairSetupProcedure(Http(),Mock())
+            with self.assertRaises(RuntimeError):
+                await procedure.start_pairing()
+        finally:
+            hap.AirPlayHapPairSetupProcedure.start_pairing = original
+        self.assertEqual(seen[0][0],"/pair-pin-start")
+        self.assertEqual(seen[0][1]["X-Apple-Client-Name"],"Radio")
+        self.assertNotIn("X-Apple-Client-Name",hap._AIRPLAY_HEADERS)

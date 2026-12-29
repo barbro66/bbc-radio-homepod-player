@@ -3,6 +3,10 @@ import AVKit
 import ServiceManagement
 
 let appName = "BBC Radio HomePod Player"
+// fresh-test.sh makes a copy with another bundle identifier. That copy has its own
+// settings, Apple Home identity and switch name, like a new install.
+let testCopy = Bundle.main.bundleIdentifier.map { $0 != "local.barry.radio4" } ?? false
+let switchName = testCopy ? "BBC Radio Test" : "BBC Radio"
 struct Station: Codable {
     let id: String
     let name: String
@@ -10,15 +14,38 @@ struct Station: Codable {
 }
 var builtins = try JSONDecoder().decode([Station].self, from: Data(contentsOf: Bundle.main.url(forResource:"stations",withExtension:"json")!))
 class Radio: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:490),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
-    // Keep saved station, exposed Home switches and current playback separate.
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:466),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    // Three separate choices: the station for the main Home switch (stationID),
+    // the station picked in the main window (listenID) and what plays now (tunedID).
     let defaults = UserDefaults.standard
     var custom: [Station] = (try? JSONDecoder().decode([Station].self, from: UserDefaults.standard.data(forKey:"customStations") ?? Data())) ?? []
     var stations: [Station] { builtins + custom }
     var slots = UserDefaults.standard.dictionary(forKey:"stationSlots") as? [String:Int] ?? [:]
     var enabled = Set(UserDefaults.standard.stringArray(forKey:"homeStations") ?? [])
-    var overrideStation: Station?
-    var playing: Station { stations.first { $0.id == overrideStation?.id } ?? station }
+    var listenID: String { defaults.string(forKey:"listenID") ?? station.id }
+    var tunedID = ""
+    var activeSwitch = ""
+    var playing: Station { stations.first { $0.id == (tunedID.isEmpty ? listenID : tunedID) } ?? station }
+    func tune(_ id:String) {
+        tunedID = id
+        activeSwitch = id != station.id && enabled.contains(id) ? id : ""
+    }
+    let artwork = NSImageView()
+    let programme = NSTextField(labelWithString:"")
+    let detail = NSTextField(labelWithString:"")
+    let stateDot = Dot()
+    let homeDot = Dot()
+    let levelNote = NSTextField(labelWithString:"")
+    let scanButton = NSButton(title:"Scan again",target:nil,action:nil)
+    let speakerNote = NSTextField(wrappingLabelWithString:"HomePods do not need a code. Pair only a receiver that shows one on its screen.")
+    var homeState = "starting"
+    var kinds = [String:String]()
+    var artworkID = ""
+    var nextSchedule = Date.distantPast
+    var showingStop: Bool?
+    var volumePending = false
+    var connecting = Date()
+    var startLevel: Double { defaults.object(forKey:"level") as? Double ?? 35 }
     let manage = NSButton(title:"Advanced Options…",target:nil,action:nil)
     let options = NSPanel(contentRect:NSRect(x:0,y:0,width:430,height:490),styleMask:[.titled,.closable],backing:.buffered,defer:false)
 
@@ -32,57 +59,9 @@ class Radio: NSObject, NSApplicationDelegate {
         defaults.set(try? JSONEncoder().encode(custom),forKey:"customStations")
         defaults.set(slots,forKey:"stationSlots")
         defaults.set(Array(enabled),forKey:"homeStations")
-        stationMenu.removeAllItems()
-        stationMenu.addItems(withTitles:stations.map { $0.name })
-        stationMenu.selectItem(withTitle:station.name)
+        fillStationMenu()
         updateHint()
         send(["switches":configuration()])
-    }
-    @objc func showStations() {
-        options.title = "Advanced Options"
-        options.isReleasedWhenClosed = false
-        let view = NSView(frame:NSRect(x:0,y:0,width:430,height:490))
-        options.contentView = view
-        let intro = NSTextField(wrappingLabelWithString:"Each station you tick gets its own Apple Home switch. The BBC Radio switch still plays your default station.")
-        intro.font = .systemFont(ofSize:13)
-        intro.textColor = .secondaryLabelColor
-        intro.frame = NSRect(x:20,y:415,width:390,height:60)
-        view.addSubview(intro)
-        let scroll = NSScrollView(frame:NSRect(x:18,y:64,width:394,height:350))
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let list = NSView(frame:NSRect(x:0,y:0,width:367,height:stations.count*32+8))
-        for (i,st) in stations.enumerated() {
-            let y = list.frame.height - CGFloat(i*32+33)
-            let button = NSButton(checkboxWithTitle:st.name,target:self,action:#selector(toggleStation(_:)))
-            button.state = enabled.contains(st.id) ? .on : .off
-            button.tag = i
-            button.frame = NSRect(x:10,y:y,width:270,height:24)
-            button.toolTip = st.name
-            list.addSubview(button)
-            if i >= builtins.count {
-                let remove = NSButton(title:"Remove",target:self,action:#selector(removeStation(_:)))
-                remove.frame = NSRect(x:280,y:y-3,width:86,height:30)
-                remove.tag = i
-                list.addSubview(remove)
-            }
-        }
-        scroll.documentView = list
-        view.addSubview(scroll)
-        scroll.contentView.scroll(to:NSPoint(x:0,y:max(0,list.frame.height-scroll.contentSize.height)))
-        let add = NSButton(title:"Add stream URL…",target:self,action:#selector(addStation))
-        add.frame = NSRect(x:10,y:14,width:152,height:34)
-        view.addSubview(add)
-        updateButton.target = self
-        updateButton.action = #selector(updateURLs)
-        updateButton.frame = NSRect(x:164,y:14,width:164,height:34)
-        view.addSubview(updateButton)
-        let done = NSButton(title:"Done",target:self,action:#selector(doneStations))
-        done.frame = NSRect(x:332,y:14,width:86,height:34)
-        done.keyEquivalent = "\r"
-        view.addSubview(done)
-        if !options.isVisible { options.center() }
-        options.makeKeyAndOrderFront(nil)
     }
     @objc func doneStations() { options.orderOut(nil) }
     @objc func toggleStation(_ button:NSButton) {
@@ -91,10 +70,22 @@ class Radio: NSObject, NSApplicationDelegate {
             if slots[id] == nil { slots[id] = (slots.values.max() ?? 0)+1 }
             enabled.insert(id)
         } else {
+            if ["connected","paired"].contains(homeState) {
+                let alert = NSAlert()
+                alert.messageText = "Remove the \(stations[button.tag].name) switch from Apple Home?"
+                alert.informativeText = "Alarms and automations that use this switch will probably stop working."
+                alert.addButton(withTitle:"Remove Switch")
+                alert.addButton(withTitle:"Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { button.state = .on; return }
+            }
             enabled.remove(id)
-            if overrideStation?.id == id { end() }
         }
         saveStations()
+        if started != nil || waiting {
+            tune(playing.id)
+            send(["on":true])
+        }
+        showStations()
     }
     @objc func removeStation(_ button:NSButton) {
         let item = stations[button.tag]
@@ -105,7 +96,9 @@ class Radio: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle:"Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if playing.id == item.id { end() }
-        if station.id == item.id { defaults.removeObject(forKey:"stationID") }
+        for name in ["stationID","listenID"] where defaults.string(forKey:name) == item.id {
+            defaults.removeObject(forKey:name)
+        }
         custom.removeAll { $0.id == item.id }
         enabled.remove(item.id)
         saveStations()
@@ -130,7 +123,7 @@ class Radio: NSObject, NSApplicationDelegate {
         while alert.runModal() == .alertFirstButtonReturn {
             let title = name.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             guard !title.isEmpty, title.utf8.count <= 64,
-                  !(stations.map { $0.name } + ["BBC Radio"]).contains(where: { $0.caseInsensitiveCompare(title) == .orderedSame }) else {
+                  !(stations.map { $0.name } + [switchName]).contains(where: { $0.caseInsensitiveCompare(title) == .orderedSame }) else {
                 alert.informativeText = "Choose a short, unique station name."
                 continue
             }
@@ -144,8 +137,8 @@ class Radio: NSObject, NSApplicationDelegate {
             custom.append(Station(id:UUID().uuidString,name:title,url:address))
             saveStations()
             showStations()
-            if let scroll = options.contentView?.subviews.compactMap({$0 as? NSScrollView}).first {
-                scroll.contentView.scroll(to:.zero)
+            if let scroll = options.contentView?.subviews.compactMap({$0 as? NSScrollView}).first, let list = scroll.documentView {
+                list.scroll(NSPoint(x:0,y:list.frame.height))
             }
             return
         }
@@ -189,9 +182,9 @@ class Radio: NSObject, NSApplicationDelegate {
     }
     let speaker = NSPopUpButton()
     let hint = NSTextField(wrappingLabelWithString:"")
-    let home = NSTextField(labelWithString:"Starting HomeKit…")
+    let home = NSTextField(labelWithString:"")
     let qr = NSImageView()
-    let guide = NSTextField(wrappingLabelWithString:"Click Advanced Options to add station switches to Apple Home, save custom streams or update BBC URLs.")
+    let guide = NSTextField(wrappingLabelWithString:"")
     let setup = NSTextField(wrappingLabelWithString:"")
     var helper = Process()
     var input = Pipe(), output = Pipe()
@@ -207,12 +200,17 @@ class Radio: NSObject, NSApplicationDelegate {
     var route = AVRoutePickerView()
     var remote = false
     var token = 0
-    var failure: String?
+    // Failures are red. A notice sets failureColor afterwards.
+    var failureColor = NSColor.systemRed
+    var failure: String? { didSet { failureColor = .systemRed } }
+    func notice(_ text:String,_ color:NSColor = .systemOrange) {
+        failure = text
+        failureColor = color
+    }
     var key: String { UserDefaults.standard.string(forKey:"speaker") ?? "" }
     var player = AVPlayer()
     let state = NSTextField(labelWithString: "Stopped")
     let play = NSButton(title:"Play",target:nil,action:nil)
-    let stop = NSButton(title:"Stop",target:nil,action:nil)
     var started: Date?
     let test = CommandLine.arguments.contains("--test")
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -224,7 +222,7 @@ class Radio: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        window.title = appName
+        window.title = testCopy ? appName + " (fresh test)" : appName
         window.isReleasedWhenClosed = false
         window.center()
         let menu = NSMenu()
@@ -240,101 +238,16 @@ class Radio: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = menu
         player.allowsExternalPlayback = true
-        func place(_ v:NSView,_ x:Int,_ top:Int,_ w:Int,_ h:Int, footer:Bool=false) {
-            v.frame = NSRect(x:x,y:490-top-h,width:w,height:h)
-            if !footer { v.autoresizingMask = [.minYMargin] }
-            window.contentView!.addSubview(v)
-        }
-        func label(_ text:String,_ x:Int,_ y:Int,_ width:Int) {
-            let field = NSTextField(labelWithString:text)
-            field.font = .systemFont(ofSize:13,weight:.semibold)
-            place(field,x,y,width,20)
-        }
-        func symbol(_ name:String,_ x:Int,_ y:Int,_ size:Int,_ color:NSColor) {
-            let icon = NSImageView()
-            icon.image = NSImage(systemSymbolName:name,accessibilityDescription:nil)
-            icon.symbolConfiguration = .init(pointSize:CGFloat(size-3),weight:.medium)
-            icon.contentTintColor = color
-            place(icon,x,y,size,size)
-        }
-        func line(_ y:Int, footer:Bool=false) {
-            let separator = NSBox()
-            separator.boxType = .separator
-            place(separator,24,y,392,1,footer:footer)
-        }
-        symbol("dot.radiowaves.left.and.right",24,22,44,.systemBlue)
-        label("Default station",82,12,175)
-        stationMenu.addItems(withTitles:stations.map { $0.name })
-        stationMenu.selectItem(withTitle:station.name)
-        stationMenu.controlSize = .large
-        stationMenu.font = .systemFont(ofSize:17,weight:.semibold)
-        stationMenu.target = self
-        stationMenu.action = #selector(selectStation)
-        stationMenu.toolTip = "The BBC Radio switch and alarms play this station"
-        place(stationMenu,76,33,346,40)
-        state.font = .systemFont(ofSize:12,weight:.medium)
-        state.lineBreakMode = .byTruncatingTail
-        place(state,27,79,389,19)
-        play.target = self
-        play.action = #selector(start)
-        play.bezelColor = .systemBlue
-        stop.target = self
-        stop.action = #selector(end)
-        for (button,image) in [(play,"play.fill"),(stop,"stop.fill")] {
-            button.image = NSImage(systemSymbolName:image,accessibilityDescription:nil)
-            button.imagePosition = .imageLeading
-            button.controlSize = .large
-        }
-        place(play,18,101,172,40)
-        place(stop,194,101,166,40)
-        route.player = player
-        route.toolTip = "Manual AirPlay for Mac playback"
-        place(route,374,103,40,36)
-        level.doubleValue = defaults.object(forKey:"level") as? Double ?? 35
-        level.target = self
-        level.action = #selector(volumeChanged)
-        level.toolTip = "Volume when playback starts"
-        level.isContinuous = true
-        volumeChanged()
-        levelText.font = .monospacedDigitSystemFont(ofSize:13,weight:.regular)
-        place(levelText,26,155,150,22)
-        place(level,179,149,237,30)
-        line(188)
-        label("Play on",26,204,120)
-        speaker.target = self
-        speaker.action = #selector(selectSpeaker)
-        populate([:])
-        place(speaker,19,225,230,34)
-        let pair = NSButton(title:"Pair…",target:self,action:#selector(pairSpeaker))
-        pair.toolTip = "For receivers that display an AirPlay code"
-        place(pair,252,225,81,34)
-        place(NSButton(title:"Scan",target:self,action:#selector(scan)),338,225,84,34)
-        symbol("house.fill",26,275,19,.systemOrange)
-        home.font = .systemFont(ofSize:13,weight:.semibold)
-        place(home,53,276,360,21)
-        hint.font = .systemFont(ofSize:13)
-        hint.textColor = .secondaryLabelColor
-        place(hint,26,300,390,49)
-        qr.imageScaling = .scaleProportionallyUpOrDown
-        place(qr,26,350,146,146)
-        setup.font = .systemFont(ofSize:13)
-        setup.textColor = .secondaryLabelColor
-        place(setup,190,385,216,94)
-        line(351,footer:true)
-        manage.target = self
-        manage.action = #selector(showStations)
-        guide.font = .systemFont(ofSize:12)
-        guide.textColor = .secondaryLabelColor
-        place(guide,26,365,388,36,footer:true)
-        place(manage,18,401,186,34,footer:true)
-        let login = NSButton(checkboxWithTitle:"Open at login",target:self,action:#selector(loginChanged(_:)))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        place(login,25,448,180,28,footer:true)
-        place(NSButton(title:"Quit",target:self,action:#selector(close)),338,445,84,32,footer:true)
-        layoutOptions(paired:true)
+        setupPlayer()
         if !test {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps:true)
+            // Opened at login: stay in the Dock without taking the screen.
+            let event = NSAppleEventManager.shared().currentAppleEvent
+            let atLogin = event?.eventID == AEEventID(kAEOpenApplication) &&
+                event?.paramDescriptor(forKeyword:AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+            if !atLogin {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps:true)
+            }
             launchHelper()
         }
         if test { player.isMuted = true; start() }
@@ -355,93 +268,86 @@ class Radio: NSObject, NSApplicationDelegate {
     }
     @objc func selectStation() {
         let selection = stations[stationMenu.indexOfSelectedItem]
-        guard selection.id != station.id || overrideStation != nil else { return }
-        overrideStation = nil
-        UserDefaults.standard.set(selection.id,forKey:"stationID")
-        updateHint()
+        defaults.set(selection.id,forKey:"listenID")
+        let changed = selection.id != playing.id
         if started != nil || waiting {
-            deadline = Date().addingTimeInterval(900)
-            attempt()
+            tune(selection.id)
+            if changed {
+                deadline = Date().addingTimeInterval(900)
+                attempt()
+            }
         } else {
+            tunedID = ""
             failure = nil
             refresh()
         }
     }
-    func layoutOptions(paired: Bool) {
-        qr.isHidden = paired
-        setup.isHidden = paired
-        let height:CGFloat = paired ? 490 : 646
-        let delta = height - (window.contentView?.frame.height ?? height)
-        if delta != 0 {
-            var frame = window.frame
-            frame.origin.y -= delta
-            frame.size.height += delta
-            window.setFrame(frame,display:true)
-        }
-    }
-    func updateHint() {
-        if key.isEmpty {
-            hint.stringValue = "Press Play to listen on this Mac. For automatic playback with Apple Home, choose your HomePod from the speaker list above."
-        } else if speaker.title.localizedCaseInsensitiveContains("Homeview") {
-            hint.stringValue = "Choose Mac / manual AirPlay above. Then use the AirPlay icon beside Stop to select Homeview."
-        } else {
-            hint.stringValue = "Turn on BBC Radio in Apple Home to play \(station.name) on \(speaker.title)."
-        }
-    }
     func populate(_ devices:[String:String]) {
         speaker.removeAllItems()
-        speaker.addItem(withTitle:"Mac / manual AirPlay")
+        speaker.addItem(withTitle:"System AirPlay (multiple speakers)")
+        speaker.lastItem?.image = speakerIcon("airplay")
+        speaker.lastItem?.toolTip = "Plays on this Mac. Use the AirPlay icon to send it to one or more speakers."
         var options = devices
         if !key.isEmpty && options[key] == nil { options[key] = (UserDefaults.standard.string(forKey:"label") ?? "Saved") + " (offline)" }
         for (id,name) in options.sorted(by:{$0.value < $1.value}) {
             let item = NSMenuItem(title:name,action:nil,keyEquivalent:"")
             item.representedObject = id
+            if id == key, let found = kinds[id] { defaults.set(found,forKey:"speakerKind") }
+            item.image = speakerIcon(kinds[id] ?? (id == key ? defaults.string(forKey:"speakerKind") : nil) ?? "speaker")
             speaker.menu?.addItem(item)
             if id == key { speaker.select(item) }
         }
         updateHint()
     }
     @objc func selectSpeaker() {
-        let resume = started != nil
+        let resume = started != nil || waiting
+        let (station,active) = (tunedID,activeSwitch)
         end()
         UserDefaults.standard.set(speaker.selectedItem?.representedObject as? String,forKey:"speaker")
         UserDefaults.standard.set(speaker.title,forKey:"label")
+        defaults.set(kinds[key],forKey:"speakerKind")
         updateHint()
-        if resume { start() }
+        if resume {
+            (tunedID,activeSwitch) = (station,active)
+            start()
+        }
     }
     @objc func pairSpeaker() {
-        guard !key.isEmpty else { failure = "Choose a speaker first"; return }
+        guard !key.isEmpty else { speakerNote.stringValue = "First choose the receiver under Play on in the main window."; return }
         end()
-        failure = "Requesting AirPlay code…"
+        speakerNote.stringValue = "Asking \(speaker.title) for a code…"
+        notice("\(speaker.title) needs a one-time code. Asking for it…")
         send(["pair":key])
     }
     func enterPin(_ id:String) {
         guard id == key else { send(["pin":""]); return }
         let alert = NSAlert()
         alert.messageText = "Pair with " + speaker.title
-        alert.informativeText = "Enter the AirPlay code shown on the receiver."
+        alert.informativeText = "Enter the code now shown on the screen of \(speaker.title). You do this once."
+        if !options.isVisible { window.makeKeyAndOrderFront(nil) }
+        NSApp.activate(ignoringOtherApps:true)
         let field = NSSecureTextField(frame:NSRect(x:0,y:0,width:220,height:25))
         alert.accessoryView = field
         alert.addButton(withTitle:"Pair")
         alert.addButton(withTitle:"Cancel")
         alert.window.initialFirstResponder = field
-        let confirmed = alert.runModal() == .alertFirstButtonReturn
-        send(["pin":confirmed ? field.stringValue : ""])
+        // A sheet keeps Apple Home commands working while the code is awaited.
+        alert.beginSheetModal(for:options.isVisible ? options : window) { answer in
+            self.send(["pin":answer == .alertFirstButtonReturn ? field.stringValue : ""])
+        }
     }
-    @objc func scan() { send(["scan":true]) }
-    @objc func volumeChanged() {
-        levelText.stringValue = "Start volume  \(level.integerValue)%"
-        if !test { UserDefaults.standard.set(level.doubleValue,forKey:"level") }
+    @objc func scan() {
+        scanButton.isEnabled = false
+        speakerNote.stringValue = "Looking for speakers…"
+        send(["scan":true])
+        DispatchQueue.main.asyncAfter(deadline:.now()+12) { self.scanButton.isEnabled = true }
     }
-    func restartHelper() {
+    func restartHelper(_ reason:String) {
         guard !quitting else { return }
-        home.stringValue = "Restarting HomeKit…"
-        layoutOptions(paired:true)
-        qr.image = nil
-        setup.stringValue = ""
+        refreshHome("error",reason)
         if remote {
             progress = nil
-            failure = "Reconnecting speaker…"
+            notice("Reconnecting…")
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+3) {
             if !self.quitting && !self.helper.isRunning { self.launchHelper() }
@@ -458,6 +364,7 @@ class Radio: NSObject, NSApplicationDelegate {
         guard !expireIfNeeded(), let deadline else { return }
         token += 1
         progress = nil
+        connecting = Date()
         send(["speaker":key,"station":playing.id,"url":playing.url.absoluteString,"title":playing.name,"token":token,"volume":volumeSet ? 0 : level.integerValue,
               "deadline":deadline.timeIntervalSince1970,"on":true])
     }
@@ -470,9 +377,22 @@ class Radio: NSObject, NSApplicationDelegate {
         let current = helper
         let root = Bundle.main.resourceURL!
         do {
-            let runtime = try String(contentsOf:root.appendingPathComponent("runtime"),encoding:.utf8)
-            helper.executableURL = URL(fileURLWithPath:runtime.trimmingCharacters(in:.whitespacesAndNewlines))
-            helper.arguments = [root.appendingPathComponent("sender.py").path]
+            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/RadioHelper/RadioHelper")
+            if FileManager.default.isExecutableFile(atPath:bundled.path) {
+                helper.executableURL = bundled
+            } else {
+                // Development build: run the script from the local virtual environment.
+                let runtime = try String(contentsOf:root.appendingPathComponent("runtime"),encoding:.utf8)
+                helper.executableURL = URL(fileURLWithPath:runtime.trimmingCharacters(in:.whitespacesAndNewlines))
+                helper.arguments = [root.appendingPathComponent("sender.py").path]
+            }
+            if testCopy {
+                var environment = ProcessInfo.processInfo.environment
+                environment["RADIO4_FOLDER"] = "Radio4-fresh-test"
+                environment["RADIO4_PORT"] = "51849"
+                environment["RADIO4_NAME"] = switchName
+                helper.environment = environment
+            }
             helper.standardInput = input
             helper.standardOutput = output
             output.fileHandleForReading.readabilityHandler = { handle in
@@ -481,18 +401,18 @@ class Radio: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { if self.helper === current { self.receive(data) } }
             }
             helper.terminationHandler = { process in DispatchQueue.main.async {
-                if self.helper === process { self.restartHelper() }
+                if self.helper === process { self.restartHelper("Speaker helper stopped (code \(process.terminationStatus)). Restarting…") }
             }}
             try helper.run()
             send(["switches":configuration()])
             if expireIfNeeded() { return }
             if remote { connectSpeaker() }
             else if started != nil { send(["on":true]) }
-        } catch { restartHelper() }
+        } catch { restartHelper("Speaker helper cannot start: \(error.localizedDescription)") }
     }
     func send(_ message:[String:Any]) {
         var payload = message
-        if message["on"] as? Bool == true { payload["active"] = overrideStation?.id ?? "" }
+        if message["on"] as? Bool == true { payload["active"] = activeSwitch }
         guard helper.isRunning, var data = try? JSONSerialization.data(withJSONObject:payload) else { return }
         data.append(10)
         try? input.fileHandleForWriting.write(contentsOf:data)
@@ -503,31 +423,44 @@ class Radio: NSObject, NSApplicationDelegate {
             let row = buffer.prefix(upTo:n)
             buffer.removeSubrange(...n)
             guard let m = try? JSONSerialization.jsonObject(with:row) as? [String:Any] else { continue }
-            if let d = m["devices"] as? [String:String] { populate(d) }
+            if let d = m["devices"] as? [String:String] {
+                kinds = m["kinds"] as? [String:String] ?? [:]
+                // Shown at the next launch until the first scan answers.
+                if !d.isEmpty { defaults.set(d,forKey:"knownSpeakers") }
+                defaults.set(kinds,forKey:"knownKinds")
+                populate(d)
+                if !scanButton.isEnabled {
+                    scanButton.isEnabled = true
+                    speakerNote.stringValue = d.isEmpty ? "No speakers found. Check the network and Local Network access in System Settings." :
+                        "Found: " + d.values.sorted().joined(separator:", ") + "."
+                }
+            }
             if let h = m["home"] as? String {
-                home.stringValue = h
-                layoutOptions(paired:(m["qr"] as? String ?? "").isEmpty)
-                setup.stringValue = (m["qr"] as? String ?? "").isEmpty ? "" :
-                    "On your iPhone, open Home, tap +, then Add Accessory and scan this code."
-                qr.image = Data(base64Encoded:m["qr"] as? String ?? "").flatMap { NSImage(data:$0) }
+                refreshHome(m["homeState"] as? String ?? "error",h)
+                if let code = m["qr"] as? String { qr.image = Data(base64Encoded:code).flatMap { NSImage(data:$0) } }
             }
             if let command = m["command"] as? String {
                 let id = m["preset"] as? String ?? ""
                 if command == "stop" {
-                    if id.isEmpty || overrideStation?.id == id { end() }
+                    if id.isEmpty || activeSwitch == id { end() }
                 } else if command == "play" {
                     guard id.isEmpty || enabled.contains(id) else { continue }
-                    let changed = (overrideStation?.id ?? "") != id
-                    overrideStation = stations.first { $0.id == id }
+                    let wanted = id.isEmpty ? station.id : id
+                    let changed = playing.id != wanted
+                    tunedID = wanted
+                    activeSwitch = id
                     if started == nil { start() }
                     else if changed {
                         deadline = Date().addingTimeInterval(900)
                         attempt()
-                    }
+                    } else { send(["on":true]) }
                 }
             }
             if let id = m["pinRequested"] as? String { enterPin(id) }
-            if let status = m["pairStatus"] as? String { failure = status }
+            if let status = m["pairStatus"] as? String {
+                speakerNote.stringValue = status
+                notice(status,status.hasPrefix("AirPlay paired") ? .systemGreen : .systemOrange)
+            }
             if remote && m["token"] as? Int == token {
                 if expireIfNeeded() { continue }
                 if m["expired"] as? Bool == true {
@@ -538,17 +471,28 @@ class Radio: NSObject, NSApplicationDelegate {
                 } else if m["receiverStop"] as? Bool == true {
                     end()
                 } else if m["needsPair"] as? Bool == true {
+                    if m["code"] as? Bool == true {
+                        // A receiver with a screen: ask it for its one-time code now.
+                        pairSpeaker()
+                        continue
+                    }
                     end()
-                    failure = speaker.title.localizedCaseInsensitiveContains("Homeview") ? "Use manual AirPlay for Homeview" : "AirPlay authorization needed. Click Pair."
+                    failure = "\(speaker.title) refused the connection"
+                    speakerNote.stringValue = "\(speaker.title) refused the connection. For a HomePod, open Home Settings in Apple Home and allow speaker access for everyone on the network. If the receiver shows a code, use Pair with code."
                 } else if let reason = m["retrying"] as? String {
                     progress = nil
-                    failure = "Retrying · " + reason
+                    connecting = Date()
+                    notice("Retrying: " + reason)
                 } else if m["flowing"] as? Bool == true {
                     let audioTime = min(Date(),Date(timeIntervalSince1970:m["at"] as? Double ?? 0))
                     deadline = audioTime.addingTimeInterval(900)
                     progress = audioTime
                     volumeSet = true
                     failure = nil
+                    if volumePending {
+                        volumePending = false
+                        send(["liveVolume":level.integerValue])
+                    }
                 }
             }
             if let issue = m["problem"] as? String { speaker.toolTip = issue }
@@ -591,7 +535,9 @@ class Radio: NSObject, NSApplicationDelegate {
         refresh()
     }
     @objc func end() {
-        overrideStation = nil
+        tunedID = ""
+        activeSwitch = ""
+        volumePending = false
         deadline = nil
         volumeSet = false
         progress = nil
@@ -605,7 +551,18 @@ class Radio: NSObject, NSApplicationDelegate {
         player.replaceCurrentItem(with:nil)
         refresh()
     }
-    @objc func close() { end(); NSApp.terminate(nil) }
+    @objc func close() {
+        if ["connected","paired"].contains(homeState) {
+            let alert = NSAlert()
+            alert.messageText = "Quit the radio?"
+            alert.informativeText = "The Apple Home switches, Siri and any radio alarms will not work until you open it again. To keep them working, close the window instead."
+            alert.addButton(withTitle:"Quit")
+            alert.addButton(withTitle:"Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        end()
+        NSApp.terminate(nil)
+    }
     @objc func refresh() {
         if expireIfNeeded() { return }
         let live = player.timeControlStatus == .playing
@@ -619,7 +576,7 @@ class Radio: NSObject, NSApplicationDelegate {
                     player.pause()
                     player.replaceCurrentItem(with:nil)
                     started = nil
-                    failure = error?.localizedDescription ?? "Stream stalled"
+                    notice(error?.localizedDescription ?? "Stream stalled, retrying…")
                     waiting = true
                     let generation = token
                     DispatchQueue.main.asyncAfter(deadline:.now()+5) {
@@ -629,19 +586,23 @@ class Radio: NSObject, NSApplicationDelegate {
             }
         }
         if remote, let last = progress, -last.timeIntervalSinceNow > 12 {
-            failure = "Stream stalled · reconnecting"
+            notice("Stream stalled, reconnecting…")
+            connectSpeaker()
+        } else if remote, progress == nil, -connecting.timeIntervalSinceNow > 75 {
+            // The helper reports at least every 60 s while it works. Silence means a hang.
+            notice("No answer from \(speaker.title), reconnecting…")
             connectSpeaker()
         }
-        var text = started == nil ? "Stopped" : live ? (player.isExternalPlaybackActive ? "Live via AirPlay" : "Live") : "Connecting…"
-        if remote { text = (progress == nil ? "Connecting to " : "Sending to ") + speaker.title }
-        if let preset = overrideStation { text = preset.name + " · " + text }
+        let place = remote ? speaker.title : player.isExternalPlaybackActive ? "AirPlay" : "This Mac"
+        let sounding = remote ? progress != nil : live
+        var text = started == nil ? "Stopped" : (sounding ? "Live · " : "Connecting to ") + place
         if let failure { text = failure }
-        state.textColor = failure != nil ? .systemRed : ((progress != nil || live) ? .systemGreen : .secondaryLabelColor)
+        let color:NSColor = failure != nil ? failureColor : sounding && started != nil ? .systemGreen : started != nil ? .systemOrange : .secondaryLabelColor
+        state.textColor = color
+        stateDot.color = color
         state.stringValue = text
         state.toolTip = text
-        play.title = waiting ? "Retry" : "Play"
-        play.isEnabled = started == nil
-        stop.isEnabled = started != nil || waiting
+        refreshDial()
         if test {
             if live && player.currentTime().seconds > 0.5 {
                 end()

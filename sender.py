@@ -84,6 +84,18 @@ class RadioEvents(airplayv2.EventChannel):
         return result
 
 
+FFMPEG = str(pathlib.Path(sys.executable).with_name("ffmpeg")) if getattr(sys,"frozen",False) else "/opt/homebrew/bin/ffmpeg"
+
+def kind(device):
+    """A coarse receiver type for the icon beside its name."""
+    info = getattr(device,"device_info",None)
+    text = (str(getattr(info,"raw_model","") or "")+" "+str(getattr(info,"model","") or "")).lower()
+    for word,name in (("audioaccessory5","homepodmini"),("homepodmini","homepodmini"),("audioaccessory","homepod"),
+                      ("homepod","homepod"),("appletv","appletv"),("homeaccessory","display"),("airport","airport"),("mac","mac")):
+        if word in text:
+            return name
+    return "speaker"
+
 def emit(**data):
     print(json.dumps(data), flush=True)
 
@@ -103,15 +115,30 @@ class Sender:
         self.storage = None
         self.deadline = float("inf")
         self.volume_set = False
+        self.client = None
+        self.volume_job = None
         self.flowing = False
         self.lock = aio.Lock()
+
+    def adjust_volume(self,value):
+        if self.volume_job:
+            self.volume_job.cancel()
+        client = self.client
+        async def change():
+            try:
+                await aio.sleep(0.12)
+                if client is not None and client is self.client:
+                    await aio.wait_for(client.audio.set_volume(float(max(0,min(100,value)))),4)
+            except Exception:
+                emit(volumeError=True)
+        self.volume_job = aio.create_task(change())
 
     async def scan(self):
         async with self.lock:
             try:
                 found = await aio.wait_for(pyatv.scan(self.loop,protocol=Protocol.RAOP,timeout=4),8)
                 self.devices = {d.identifier:d for d in found if d.identifier}
-                emit(devices={k:d.name for k,d in self.devices.items()})
+                emit(devices={k:d.name for k,d in self.devices.items()},kinds={k:kind(d) for k,d in self.devices.items()})
             except Exception as e:
                 self.devices.clear()
                 emit(problem=str(e) or type(e).__name__)
@@ -137,7 +164,8 @@ class Sender:
                 if self.storage and device.get_service(Protocol.RAOP).pairing == PairingRequirement.Mandatory:
                     settings = await self.storage.get_settings(device)
                     if not settings.protocols.raop.credentials:
-                        emit(token=token,needsPair=True)
+                        # The receiver wants a one-time code, which it shows on its screen.
+                        emit(token=token,needsPair=True,code=True)
                         return
                 await self.play(device,token,0 if self.volume_set else volume)
                 raise RuntimeError("Stream ended")
@@ -171,12 +199,13 @@ class Sender:
         try:
             client = await aio.wait_for(pyatv.connect(device,self.loop,protocol=Protocol.RAOP,storage=self.storage),12)
             self.check_deadline()
+            self.client = client
             if volume:
                 await aio.wait_for(client.audio.set_volume(float(max(1,min(100,volume)))),5)
                 self.volume_set = True
                 emit(token=token,volumeSet=True)
             self.check_deadline()
-            proc = await aio.create_subprocess_exec('/opt/homebrew/bin/ffmpeg','-nostdin','-loglevel','error','-protocol_whitelist','http,https,tcp,tls,crypto,httpproxy','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
+            proc = await aio.create_subprocess_exec(FFMPEG,'-nostdin','-loglevel','error','-protocol_whitelist','http,https,tcp,tls,crypto,httpproxy','-i',self.url,'-vn','-ar','44100','-ac','2','-f','s16be','pipe:1',stdout=aio.subprocess.PIPE)
             def progress():
                 self.check_deadline()
                 now = time.time()
@@ -189,6 +218,7 @@ class Sender:
             proc.stdout.station_title = self.title
             await client.stream.stream_file(proc.stdout,metadata=MediaMetadata(title=self.title))
         finally:
+            self.client = None
             RadioEvents.active = None
             events.info("stream closed")
             if client:
@@ -248,7 +278,9 @@ class StationSwitches:
 
 async def main():
     os.umask(0o077)
-    folder = pathlib.Path.home()/'Library/Application Support/Radio4'
+    # A test copy of the app passes its own folder, port and name, so it starts
+    # as a fresh install and leaves the real pairing alone.
+    folder = pathlib.Path.home()/'Library/Application Support'/os.environ.get("RADIO4_FOLDER","Radio4")
     folder.mkdir(parents=True, exist_ok=True)
     log = RotatingFileHandler(folder/"events.log",maxBytes=65536,backupCount=1)
     log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
@@ -256,8 +288,8 @@ async def main():
     events.setLevel(logging.INFO)
     events.info("helper started")
     loop = aio.get_running_loop()
-    driver = AccessoryDriver(loop=loop, port=51848, persist_file=str(folder/'pairing'))
-    switch = Switch(driver,'BBC Radio')
+    driver = AccessoryDriver(loop=loop, port=int(os.environ.get("RADIO4_PORT","51848")), persist_file=str(folder/'pairing'))
+    switch = Switch(driver,os.environ.get("RADIO4_NAME","BBC Radio"))
     controls = StationSwitches(switch)
     reader = aio.StreamReader()
     await loop.connect_read_pipe(lambda:aio.StreamReaderProtocol(reader),sys.stdin)
@@ -280,6 +312,7 @@ async def main():
                 raise RuntimeError("Speaker unavailable")
             handler = await pyatv.pair(sender.devices[key],Protocol.RAOP,loop,storage=sender.storage,name="BBC Radio HomePod Player")
             await aio.wait_for(handler.begin(),15)
+            events.info("pairing code requested")
             emit(pinRequested=key)
             pin = await aio.wait_for(pin_queue.get(),90)
             if not pin:
@@ -290,9 +323,11 @@ async def main():
             if not handler.has_paired:
                 raise RuntimeError("Pairing incomplete")
             await sender.storage.save()
+            events.info("pairing saved")
             emit(pairStatus="AirPlay paired. Press Play.")
         except Exception as e:
-            emit(pairStatus="Pairing failed · " + (str(e) or type(e).__name__))
+            events.info("pairing failed: %s %.120s",type(e).__name__,e)
+            emit(pairStatus="Pairing failed: " + (str(e) or type(e).__name__))
         finally:
             if handler:
                 await handler.close()
@@ -300,12 +335,17 @@ async def main():
     async def pairing():
         last = None
         while True:
-            if last != driver.state.paired:
-                last = driver.state.paired
-                buf = io.BytesIO()
-                if not last:
-                    qrcode.make(switch.xhm_uri()).save(buf,format='PNG')
-                emit(home='Paired with Apple Home' if last else 'Add the BBC Radio switch to Apple Home',qr=base64.b64encode(buf.getvalue()).decode())
+            # A paired home hub normally keeps a connection open.
+            value = ("connected" if driver.http_server.connections else "paired") if driver.state.paired else "unpaired"
+            if last != value:
+                last = value
+                code = ""
+                if value == "unpaired":
+                    buf = io.BytesIO()
+                    qrcode.make(switch.xhm_uri()).save(buf,format="PNG")
+                    code = base64.b64encode(buf.getvalue()).decode()
+                events.info("Apple Home %s",value)
+                emit(home=value,homeState=value,qr=code)
             await aio.sleep(1)
     task = None
     scan_task = aio.create_task(scan())
@@ -313,7 +353,7 @@ async def main():
         await driver.async_start()
         monitor = aio.create_task(pairing())
     except Exception as e:
-        emit(home='HomeKit unavailable · '+str(e))
+        emit(home='Apple Home unavailable: '+str(e),homeState='error',qr='')
         monitor = None
     while line := await reader.readline():
         msg = json.loads(line)
@@ -323,6 +363,8 @@ async def main():
                 if monitor:
                     driver.update_advertisement()
             events.info("Home station count %d",len(msg["switches"]))
+        if "liveVolume" in msg:
+            sender.adjust_volume(msg["liveVolume"])
         if 'pair' in msg:
             if pairing_task and not pairing_task.done():
                 pairing_task.cancel()
@@ -387,6 +429,23 @@ class LiveAudio(raop.AudioSource):
         except aio.IncompleteReadError:
             return b""
 
+def name_pairing_client(name="BBC Radio HomePod Player"):
+    """Receivers on OS 27 (HomeView, Apple TV) show the pairing code only when
+    the request names the client. pyatv 0.18.0 sends no name: postlund/pyatv#2894.
+    The header is present only while a pairing step runs."""
+    from pyatv.protocols.airplay.auth import hap
+    def named(method):
+        async def run(self,*args,**kwargs):
+            hap._AIRPLAY_HEADERS["X-Apple-Client-Name"] = name
+            try:
+                return await method(self,*args,**kwargs)
+            finally:
+                hap._AIRPLAY_HEADERS.pop("X-Apple-Client-Name",None)
+        return run
+    setup = hap.AirPlayHapPairSetupProcedure
+    setup.start_pairing = named(setup.start_pairing)
+    setup.finish_pairing = named(setup.finish_pairing)
+
 async def pcm(reader, rate, channels, width):
     if (rate,channels,width) != (44100,2,2):
         raise RuntimeError("Unsupported speaker audio format")
@@ -395,4 +454,12 @@ async def pcm(reader, rate, channels, width):
 if __name__ == '__main__':
     airplayv2.EventChannel = RadioEvents
     raop.open_source = pcm
-    aio.run(main())
+    name_pairing_client()
+    if "--self-test" in sys.argv:
+        import subprocess
+        assert len(json.loads(pathlib.Path(__file__).with_name("stations.json").read_text())) >= 20
+        qrcode.make("radio-test").save(io.BytesIO(),format="PNG")
+        subprocess.run([FFMPEG,"-v","error","-f","lavfi","-i","anullsrc","-t","0.1","-f","null","-"],check=True)
+        print("Station catalogue, QR generation and FFmpeg OK")
+    else:
+        aio.run(main())

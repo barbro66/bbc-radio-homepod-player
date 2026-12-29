@@ -19,7 +19,7 @@ The installer builds and signs the app locally, installs the pinned Python depen
 ## First launch
 
 1. Allow local network access if macOS asks. The app starts stopped on BBC Radio 4 at 35% with **Mac / manual AirPlay** selected. Press **Play** to listen locally.
-2. For automatic playback, select a HomePod in **Speaker for the Apple Home switch**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
+2. For automatic playback, select a HomePod in **Play on**. Use **Scan** if needed. The AirPlay icon beside Stop is for manual routing.
 3. On an iPhone, open Home, tap **+**, choose **Add Accessory** and scan the QR code in the Mac app. The software accessory is uncertified. Keep its QR code private.
 4. Say “Siri, turn on BBC Radio” or “Siri, turn off BBC Radio”. You can also add the switch to a scene or a time-based Home automation.
 5. Enable **Open at login** if desired. Closing the window keeps the app running. Quitting disconnects the switch.

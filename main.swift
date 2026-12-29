@@ -10,7 +10,7 @@ struct Station: Codable {
 }
 var builtins = try JSONDecoder().decode([Station].self, from: Data(contentsOf: Bundle.main.url(forResource:"stations",withExtension:"json")!))
 class Radio: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:390,height:650),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:490),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
     // Keep saved station, exposed Home switches and current playback separate.
     let defaults = UserDefaults.standard
     var custom: [Station] = (try? JSONDecoder().decode([Station].self, from: UserDefaults.standard.data(forKey:"customStations") ?? Data())) ?? []
@@ -35,6 +35,7 @@ class Radio: NSObject, NSApplicationDelegate {
         stationMenu.removeAllItems()
         stationMenu.addItems(withTitles:stations.map { $0.name })
         stationMenu.selectItem(withTitle:station.name)
+        updateHint()
         send(["switches":configuration()])
     }
     @objc func showStations() {
@@ -42,7 +43,9 @@ class Radio: NSObject, NSApplicationDelegate {
         options.isReleasedWhenClosed = false
         let view = NSView(frame:NSRect(x:0,y:0,width:430,height:490))
         options.contentView = view
-        let intro = NSTextField(wrappingLabelWithString:"Tick stations to add individual Apple Home switches. BBC Radio still plays your default station. Only one station plays at a time.")
+        let intro = NSTextField(wrappingLabelWithString:"Each station you tick gets its own Apple Home switch. The BBC Radio switch still plays your default station.")
+        intro.font = .systemFont(ofSize:13)
+        intro.textColor = .secondaryLabelColor
         intro.frame = NSRect(x:20,y:415,width:390,height:60)
         view.addSubview(intro)
         let scroll = NSScrollView(frame:NSRect(x:18,y:64,width:394,height:350))
@@ -76,6 +79,7 @@ class Radio: NSObject, NSApplicationDelegate {
         view.addSubview(updateButton)
         let done = NSButton(title:"Done",target:self,action:#selector(doneStations))
         done.frame = NSRect(x:332,y:14,width:86,height:34)
+        done.keyEquivalent = "\r"
         view.addSubview(done)
         if !options.isVisible { options.center() }
         options.makeKeyAndOrderFront(nil)
@@ -187,7 +191,7 @@ class Radio: NSObject, NSApplicationDelegate {
     let hint = NSTextField(wrappingLabelWithString:"")
     let home = NSTextField(labelWithString:"Starting HomeKit…")
     let qr = NSImageView()
-    let guide = NSTextField(wrappingLabelWithString:"Click Advanced Options to add multiple stations to Apple Home, enter a custom stream URL or update BBC station URLs.")
+    let guide = NSTextField(wrappingLabelWithString:"Click Advanced Options to add station switches to Apple Home, save custom streams or update BBC URLs.")
     let setup = NSTextField(wrappingLabelWithString:"")
     var helper = Process()
     var input = Pipe(), output = Pipe()
@@ -236,14 +240,30 @@ class Radio: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = menu
         player.allowsExternalPlayback = true
-        func place(_ v:NSView,_ x:Int,_ y:Int,_ w:Int,_ h:Int) {
-            v.frame = NSRect(x:x+23,y:y+270+(y > -220 ? 76 : 0)+(y >= 0 ? 40 : 0)+(y >= 34 ? 20 : 0)+(y >= 76 ? 22 : 0),width:w,height:h)
+        func place(_ v:NSView,_ x:Int,_ top:Int,_ w:Int,_ h:Int, footer:Bool=false) {
+            v.frame = NSRect(x:x,y:490-top-h,width:w,height:h)
+            if !footer { v.autoresizingMask = [.minYMargin] }
             window.contentView!.addSubview(v)
         }
-        let label = NSTextField(labelWithString:"Default station")
-        label.font = .systemFont(ofSize:12,weight:.medium)
-        label.textColor = .secondaryLabelColor
-        place(label,21,181,150,18)
+        func label(_ text:String,_ x:Int,_ y:Int,_ width:Int) {
+            let field = NSTextField(labelWithString:text)
+            field.font = .systemFont(ofSize:13,weight:.semibold)
+            place(field,x,y,width,20)
+        }
+        func symbol(_ name:String,_ x:Int,_ y:Int,_ size:Int,_ color:NSColor) {
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName:name,accessibilityDescription:nil)
+            icon.symbolConfiguration = .init(pointSize:CGFloat(size-3),weight:.medium)
+            icon.contentTintColor = color
+            place(icon,x,y,size,size)
+        }
+        func line(_ y:Int, footer:Bool=false) {
+            let separator = NSBox()
+            separator.boxType = .separator
+            place(separator,24,y,392,1,footer:footer)
+        }
+        symbol("dot.radiowaves.left.and.right",24,22,44,.systemBlue)
+        label("Default station",82,12,175)
         stationMenu.addItems(withTitles:stations.map { $0.name })
         stationMenu.selectItem(withTitle:station.name)
         stationMenu.controlSize = .large
@@ -251,64 +271,67 @@ class Radio: NSObject, NSApplicationDelegate {
         stationMenu.target = self
         stationMenu.action = #selector(selectStation)
         stationMenu.toolTip = "The BBC Radio switch and alarms play this station"
-        place(stationMenu,14,143,315,38)
-        state.textColor = .secondaryLabelColor
+        place(stationMenu,76,33,346,40)
+        state.font = .systemFont(ofSize:12,weight:.medium)
         state.lineBreakMode = .byTruncatingTail
-        place(state,21,121,310,20)
+        place(state,27,79,389,19)
         play.target = self
         play.action = #selector(start)
         play.bezelColor = .systemBlue
         stop.target = self
         stop.action = #selector(end)
-        place(play,14,76,136,36)
-        place(stop,150,76,136,36)
-
+        for (button,image) in [(play,"play.fill"),(stop,"stop.fill")] {
+            button.image = NSImage(systemSymbolName:image,accessibilityDescription:nil)
+            button.imagePosition = .imageLeading
+            button.controlSize = .large
+        }
+        place(play,18,101,172,40)
+        place(stop,194,101,166,40)
         route.player = player
-        route.toolTip = "Choose a HomePod or other AirPlay speaker"
-        place(route,274,76,38,36)
-        let destination = NSTextField(labelWithString:"Speaker for the Apple Home switch")
-        destination.font = label.font
-        destination.textColor = .secondaryLabelColor
-        place(destination,21,74,310,18)
+        route.toolTip = "Manual AirPlay for Mac playback"
+        place(route,374,103,40,36)
+        level.doubleValue = defaults.object(forKey:"level") as? Double ?? 35
+        level.target = self
+        level.action = #selector(volumeChanged)
+        level.toolTip = "Volume when playback starts"
+        level.isContinuous = true
+        volumeChanged()
+        levelText.font = .monospacedDigitSystemFont(ofSize:13,weight:.regular)
+        place(levelText,26,155,150,22)
+        place(level,179,149,237,30)
+        line(188)
+        label("Play on",26,204,120)
         speaker.target = self
         speaker.action = #selector(selectSpeaker)
         populate([:])
-        place(speaker,15,34,184,32)
-        place(NSButton(title:"Pair",target:self,action:#selector(pairSpeaker)),196,34,64,32)
-        place(NSButton(title:"Scan",target:self,action:#selector(scan)),257,34,72,32)
-        hint.font = .systemFont(ofSize:12)
-        place(hint,21,1,310,48)
-        level.doubleValue = UserDefaults.standard.object(forKey:"level") as? Double ?? 35
-        level.target = self
-        level.action = #selector(volumeChanged)
-        level.toolTip = "Volume for the next stream"
-        level.isContinuous = true
-        volumeChanged()
-        place(levelText,21,-1,155,26)
-        place(level,177,-1,142,26)
-        let line = NSBox()
-        line.boxType = .separator
-        place(line,20,-7,304,2)
-        home.alignment = .center
-        place(home,0,-42,344,23)
+        place(speaker,19,225,230,34)
+        let pair = NSButton(title:"Pair…",target:self,action:#selector(pairSpeaker))
+        pair.toolTip = "For receivers that display an AirPlay code"
+        place(pair,252,225,81,34)
+        place(NSButton(title:"Scan",target:self,action:#selector(scan)),338,225,84,34)
+        symbol("house.fill",26,275,19,.systemOrange)
+        home.font = .systemFont(ofSize:13,weight:.semibold)
+        place(home,53,276,360,21)
+        hint.font = .systemFont(ofSize:13)
+        hint.textColor = .secondaryLabelColor
+        place(hint,26,300,390,49)
         qr.imageScaling = .scaleProportionallyUpOrDown
-        place(qr,105,-174,134,134)
+        place(qr,26,350,146,146)
+        setup.font = .systemFont(ofSize:13)
+        setup.textColor = .secondaryLabelColor
+        place(setup,190,385,216,94)
+        line(351,footer:true)
         manage.target = self
         manage.action = #selector(showStations)
         guide.font = .systemFont(ofSize:12)
         guide.textColor = .secondaryLabelColor
-        guide.alignment = .center
-        place(guide,13,-189,318,47)
-        place(manage,76,-217,192,34)
-        layoutOptions(paired:false)
-        setup.font = .systemFont(ofSize:12)
-        setup.alignment = .center
-        setup.textColor = .secondaryLabelColor
-        place(setup,14,-204,316,30)
+        place(guide,26,365,388,36,footer:true)
+        place(manage,18,401,186,34,footer:true)
         let login = NSButton(checkboxWithTitle:"Open at login",target:self,action:#selector(loginChanged(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        place(login,19,-248,150,28)
-        place(NSButton(title:"Quit",target:self,action:#selector(close)),200,-250,130,32)
+        place(login,25,448,180,28,footer:true)
+        place(NSButton(title:"Quit",target:self,action:#selector(close)),338,445,84,32,footer:true)
+        layoutOptions(paired:true)
         if !test {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps:true)
@@ -335,6 +358,7 @@ class Radio: NSObject, NSApplicationDelegate {
         guard selection.id != station.id || overrideStation != nil else { return }
         overrideStation = nil
         UserDefaults.standard.set(selection.id,forKey:"stationID")
+        updateHint()
         if started != nil || waiting {
             deadline = Date().addingTimeInterval(900)
             attempt()
@@ -344,8 +368,16 @@ class Radio: NSObject, NSApplicationDelegate {
         }
     }
     func layoutOptions(paired: Bool) {
-        guide.frame.origin.y = paired ? 178 : 94
-        manage.frame.origin.y = paired ? 139 : 58
+        qr.isHidden = paired
+        setup.isHidden = paired
+        let height:CGFloat = paired ? 490 : 646
+        let delta = height - (window.contentView?.frame.height ?? height)
+        if delta != 0 {
+            var frame = window.frame
+            frame.origin.y -= delta
+            frame.size.height += delta
+            window.setFrame(frame,display:true)
+        }
     }
     func updateHint() {
         if key.isEmpty {
@@ -353,7 +385,7 @@ class Radio: NSObject, NSApplicationDelegate {
         } else if speaker.title.localizedCaseInsensitiveContains("Homeview") {
             hint.stringValue = "Choose Mac / manual AirPlay above. Then use the AirPlay icon beside Stop to select Homeview."
         } else {
-            hint.stringValue = "When you turn on the BBC Radio switch in Apple Home, the selected station plays on \(speaker.title)."
+            hint.stringValue = "Turn on BBC Radio in Apple Home to play \(station.name) on \(speaker.title)."
         }
     }
     func populate(_ devices:[String:String]) {
@@ -404,7 +436,7 @@ class Radio: NSObject, NSApplicationDelegate {
     func restartHelper() {
         guard !quitting else { return }
         home.stringValue = "Restarting HomeKit…"
-        layoutOptions(paired:false)
+        layoutOptions(paired:true)
         qr.image = nil
         setup.stringValue = ""
         if remote {
@@ -604,6 +636,7 @@ class Radio: NSObject, NSApplicationDelegate {
         if remote { text = (progress == nil ? "Connecting to " : "Sending to ") + speaker.title }
         if let preset = overrideStation { text = preset.name + " · " + text }
         if let failure { text = failure }
+        state.textColor = failure != nil ? .systemRed : ((progress != nil || live) ? .systemGreen : .secondaryLabelColor)
         state.stringValue = text
         state.toolTip = text
         play.title = waiting ? "Retry" : "Play"

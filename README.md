@@ -1,12 +1,14 @@
 # BBC Radio HomePod Player
 
-A Mac app that plays BBC radio on a HomePod, for listeners outside the UK. It creates Apple Home switches that give Siri control and allow HomeKit automations, such as a radio alarm.
+A Mac app that plays BBC radio on a HomePod. It creates Apple Home switches that give Siri control and allow HomeKit automations, such as a radio alarm.
 
 ## Why it exists
 
-Outside the UK, BBC radio is hard to play on a HomePod. [BBC Sounds has closed to international listeners](https://help.bbc.com/hc/en-us/articles/42652680528659-Update-on-access-to-BBC-Sounds-outside-the-UK), and asking Siri for BBC stations from TuneIn fails (for me).
+BBC radio is hard to play on a HomePod. In the UK, the BBC's stations are not on TuneIn, the HomePod's source for live radio, so Siri cannot play them. Outside the UK, [BBC Sounds has closed to international listeners](https://help.bbc.com/hc/en-us/articles/42652680528659-Update-on-access-to-BBC-Sounds-outside-the-UK), and asking Siri for BBC stations from TuneIn fails (for me).
 
-The BBC still provides international streams. This app plays 20 of them from a Mac straight to the speaker. You start and stop the radio with the **BBC Radio** switch in Apple Home, so no phone is needed.
+The BBC provides worldwide streams of its stations. This app plays 20 of them from a Mac straight to the speaker. You start and stop the radio with the **BBC Radio** switch in Apple Home, so no phone is needed.
+
+I use it in Denmark. The streams also answer from the UK, but the app is untested there, and the worldwide streams can lack some sports commentary.
 
 This is an independent, unofficial project. I am not affiliated with, endorsed by or sponsored by the BBC or Apple. BBC is a trademark of the British Broadcasting Corporation, and the name is used here only to say which stations the app plays. No broadcast audio is included.
 
